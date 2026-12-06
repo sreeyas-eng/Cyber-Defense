@@ -1,14 +1,18 @@
+import { createId } from './utils.js';
+
 /**
- * Represents a firewall unit allocated to a network node or link.
+ * Represents a firewall unit allocated to a network node.
  */
 export class Firewall {
   /**
    * @param {object} config
+   * @param {string} [config.id]
    * @param {string} config.nodeId
    * @param {number} [config.level=1]
    * @param {number} [config.strength=10]
    */
-  constructor({ nodeId, level = 1, strength = 10 }) {
+  constructor({ id, nodeId, level = 1, strength = 10 }) {
+    this.id = id || createId('fw');
     this.nodeId = nodeId;
     this.level = level;
     this.strength = strength;

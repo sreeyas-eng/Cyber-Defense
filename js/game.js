@@ -1,10 +1,14 @@
 import { COLORS } from './utils.js';
+import { EventBus, InputEventManager } from './events.js';
+import { GAME_STATES, GameStateManager } from './state.js';
 import { Player } from './player.js';
 import { Network } from './network.js';
 import { FirewallManager } from './firewall.js';
 import { EnemyManager } from './enemies.js';
 import { LevelManager } from './levels.js';
 import { UI } from './ui.js';
+
+export { GAME_STATES, GameStateManager } from './state.js';
 
 /**
  * Default configuration for Cyber Defense.
@@ -16,12 +20,12 @@ export const GAME_CONFIG = Object.freeze({
   }),
   title: 'Cyber Defense',
   initialScore: 0,
-  initialState: 'Standby',
+  initialState: GAME_STATES.MENU,
   defaultDifficulty: 'normal',
 });
 
 /**
- * Core game coordinator managing configuration, main loop, updates, and Canvas rendering.
+ * Core game coordinator managing configuration, state transitions, events, loop, and rendering.
  */
 export class Game {
   /**
@@ -45,14 +49,23 @@ export class Game {
       },
     };
 
+    this.eventBus = new EventBus();
+    this.stateManager = new GameStateManager({
+      initialState: this.config.initialState,
+      eventBus: this.eventBus,
+    });
+    this.inputManager = new InputEventManager({
+      canvas: this.canvas,
+      eventBus: this.eventBus,
+    });
+
     this.player = new Player({ initialScore: this.config.initialScore });
     this.network = new Network();
     this.firewallManager = new FirewallManager();
-    this.enemyManager = new EnemyManager();
-    this.levelManager = new LevelManager();
-    this.ui = new UI();
+    this.enemyManager = new EnemyManager({ eventBus: this.eventBus });
+    this.levelManager = new LevelManager({ eventBus: this.eventBus });
+    this.ui = new UI({ eventBus: this.eventBus });
 
-    this.state = this.config.initialState;
     this.difficulty = this.config.defaultDifficulty;
 
     this.running = false;
@@ -63,6 +76,7 @@ export class Game {
     this.frameCount = 0;
 
     this._boundLoop = this.loop.bind(this);
+    this._unsubscribers = [];
   }
 
   /**
@@ -80,7 +94,42 @@ export class Game {
   }
 
   /**
-   * Initialize Canvas, game state, subsystems, and HUD readouts.
+   * Subscribe internal game handlers to the centralized EventBus.
+   */
+  bindEvents() {
+    this.unbindEvents();
+
+    this._unsubscribers.push(
+      this.eventBus.on('state:changed', () => this.syncUI()),
+      this.eventBus.on('level:loaded', () => this.syncUI()),
+      this.eventBus.on('ui:start', () => this.startGame()),
+      this.eventBus.on('ui:resume', () => this.resumeGame()),
+      this.eventBus.on('ui:nextLevel', () => this.advanceLevel()),
+      this.eventBus.on('ui:reset', () => this.reset({ toMenu: false })),
+      this.eventBus.on('ui:menu', () => this.reset({ toMenu: true })),
+      this.eventBus.on('input:pauseToggle', () => this.togglePause()),
+      this.eventBus.on('input:reset', () => {
+        if (!this.stateManager.is(GAME_STATES.MENU)) {
+          this.reset({ toMenu: false });
+        }
+      }),
+      this.eventBus.on('input:confirm', () => this.handleConfirmInput()),
+      this.eventBus.on('input:canvasClick', ({ x, y }) => this.handleCanvasClick(x, y))
+    );
+  }
+
+  /**
+   * Remove registered EventBus listeners owned by this Game instance.
+   */
+  unbindEvents() {
+    for (const unsubscribe of this._unsubscribers) {
+      unsubscribe();
+    }
+    this._unsubscribers = [];
+  }
+
+  /**
+   * Initialize Canvas, centralized event listeners, level 1, subsystems, and HUD.
    */
   init() {
     this.initCanvas();
@@ -89,9 +138,23 @@ export class Game {
       document.title = this.config.title;
     }
 
-    const level = this.levelManager.getCurrentLevel();
+    this.bindEvents();
+    this.inputManager.bind();
+    this.reset({ toMenu: true, levelIndex: 0 });
+  }
+
+  /**
+   * Reset game state, current sector topology, player resources, and entities.
+   * @param {object} [options]
+   * @param {boolean} [options.toMenu=false] - Whether to transition to MENU instead of PLAYING.
+   * @param {number} [options.levelIndex=0] - Sector index to load.
+   */
+  reset({ toMenu = false, levelIndex = 0 } = {}) {
+    const level = this.levelManager.loadLevel(levelIndex) || this.levelManager.reset();
+
     this.player = new Player({
       startingResources: level.startingResources,
+      maxIntegrity: level.coreIntegrity ?? 100,
       initialScore: this.config.initialScore,
     });
 
@@ -99,21 +162,185 @@ export class Game {
     this.firewallManager.reset();
     this.enemyManager.reset();
 
-    this.state = this.config.initialState;
     this.difficulty = this.config.defaultDifficulty;
     this.deltaTime = 0;
     this.elapsedTime = 0;
     this.frameCount = 0;
     this.lastTimestamp = null;
 
+    const targetState = toMenu ? GAME_STATES.MENU : GAME_STATES.PLAYING;
+    this.stateManager.reset(targetState);
+
+    this.eventBus.emit('game:reset', { level, state: targetState });
+    this.syncUI();
+  }
+
+  /**
+   * Retrieve the current game state.
+   * @returns {string}
+   */
+  getState() {
+    return this.stateManager.getState();
+  }
+
+  /**
+   * Attempt a validated game state transition.
+   * @param {string} nextState
+   * @param {object} [payload]
+   * @returns {boolean}
+   */
+  setState(nextState, payload = {}) {
+    return this.stateManager.setState(nextState, payload);
+  }
+
+  /**
+   * Start a new playthrough from Level 1.
+   * @returns {boolean}
+   */
+  startGame() {
+    if (!this.stateManager.is(GAME_STATES.MENU)) {
+      return false;
+    }
+    this.reset({ toMenu: false, levelIndex: 0 });
+    return true;
+  }
+
+  /**
+   * Pause gameplay if currently playing.
+   * @returns {boolean}
+   */
+  pauseGame() {
+    return this.setState(GAME_STATES.PAUSED);
+  }
+
+  /**
+   * Resume gameplay if currently paused.
+   * @returns {boolean}
+   */
+  resumeGame() {
+    return this.setState(GAME_STATES.PLAYING);
+  }
+
+  /**
+   * Toggle between PLAYING and PAUSED states.
+   * @returns {boolean}
+   */
+  togglePause() {
+    if (this.stateManager.is(GAME_STATES.PLAYING)) {
+      return this.pauseGame();
+    }
+    if (this.stateManager.is(GAME_STATES.PAUSED)) {
+      return this.resumeGame();
+    }
+    return false;
+  }
+
+  /**
+   * Mark current level complete, transitioning to VICTORY if on the final level.
+   * @returns {boolean}
+   */
+  completeLevel() {
+    if (!this.stateManager.is(GAME_STATES.PLAYING)) {
+      return false;
+    }
+    if (this.levelManager.hasNextLevel()) {
+      return this.setState(GAME_STATES.LEVEL_COMPLETE, {
+        completedLevel: this.levelManager.getCurrentLevelNumber(),
+      });
+    }
+    return this.setState(GAME_STATES.VICTORY, {
+      completedLevel: this.levelManager.getCurrentLevelNumber(),
+    });
+  }
+
+  /**
+   * Advance from LEVEL_COMPLETE to the next sector and resume PLAYING.
+   * @returns {boolean}
+   */
+  advanceLevel() {
+    if (!this.stateManager.is(GAME_STATES.LEVEL_COMPLETE)) {
+      return false;
+    }
+
+    const next = this.levelManager.nextLevel();
+    if (!next) {
+      return this.setState(GAME_STATES.VICTORY);
+    }
+
+    this.player.startingResources = next.startingResources;
+    this.player.resources = next.startingResources;
+    this.player.maxIntegrity = next.coreIntegrity ?? 100;
+    this.player.integrity = this.player.maxIntegrity;
+
+    this.network.loadTopology(next.topology);
+    this.firewallManager.reset();
+    this.enemyManager.reset();
+
+    return this.setState(GAME_STATES.PLAYING, { level: next.id });
+  }
+
+  /**
+   * Transition to GAME_OVER from active play.
+   * @returns {boolean}
+   */
+  triggerGameOver() {
+    return this.setState(GAME_STATES.GAME_OVER);
+  }
+
+  /**
+   * Transition to VICTORY from PLAYING or LEVEL_COMPLETE.
+   * @returns {boolean}
+   */
+  triggerVictory() {
+    return this.setState(GAME_STATES.VICTORY);
+  }
+
+  /**
+   * Handle keyboard confirm action based on active state.
+   */
+  handleConfirmInput() {
+    const state = this.getState();
+    if (state === GAME_STATES.MENU) {
+      this.startGame();
+    } else if (state === GAME_STATES.LEVEL_COMPLETE) {
+      this.advanceLevel();
+    } else if (state === GAME_STATES.GAME_OVER || state === GAME_STATES.VICTORY) {
+      this.reset({ toMenu: false, levelIndex: 0 });
+    }
+  }
+
+  /**
+   * Handle pointer click in logical Canvas coordinates during active play.
+   * @param {number} x
+   * @param {number} y
+   */
+  handleCanvasClick(x, y) {
+    if (!this.stateManager.is(GAME_STATES.PLAYING)) return;
+
+    const clickedNode = this.network.getNodeAt(x, y);
+    for (const node of this.network.nodes) {
+      node.selected = clickedNode ? node.id === clickedNode.id : false;
+    }
+
+    if (clickedNode) {
+      this.eventBus.emit('node:selected', { node: clickedNode });
+    }
+  }
+
+  /**
+   * Synchronize HUD and overlay UI with current game state.
+   */
+  syncUI() {
+    const level = this.levelManager.getCurrentLevel();
     this.ui.update({
       title: this.config.title,
       score: this.player.score,
       integrity: this.player.integrity,
       resources: this.player.resources,
       level: level.id,
+      levelName: level.name,
       difficulty: this.difficulty,
-      status: this.state,
+      status: this.getState(),
     });
   }
 
@@ -146,6 +373,17 @@ export class Game {
   }
 
   /**
+   * Tear down loop, DOM event listeners, and internal EventBus subscribers.
+   */
+  destroy() {
+    this.stop();
+    this.inputManager.destroy();
+    this.ui.destroy();
+    this.unbindEvents();
+    this.eventBus.clear();
+  }
+
+  /**
    * Main animation frame callback computing delta time and separating update/render.
    * @param {number} timestamp
    */
@@ -172,12 +410,16 @@ export class Game {
   }
 
   /**
-   * Advance game state and subsystems by delta time (in seconds).
+   * Advance simulation subsystems only while in PLAYING state.
    * @param {number} deltaTime
    */
   update(deltaTime) {
     this.elapsedTime += deltaTime;
     this.frameCount += 1;
+
+    if (!this.stateManager.is(GAME_STATES.PLAYING)) {
+      return;
+    }
 
     this.network.update(deltaTime);
     this.firewallManager.update(deltaTime);
@@ -238,17 +480,18 @@ export class Game {
    */
   renderStatusBanner(ctx) {
     const pulse = 0.5 + 0.5 * Math.sin(this.elapsedTime * 2.5);
+    const level = this.levelManager.getCurrentLevel();
+    const state = this.getState();
 
     ctx.save();
     ctx.fillStyle = COLORS.muted;
     ctx.font = '600 14px "Segoe UI", Roboto, sans-serif';
     ctx.fillText(
-      `${this.config.title.toUpperCase()} // ${this.state.toUpperCase()} (${this.difficulty.toUpperCase()})`,
+      `${this.config.title.toUpperCase()} // SECTOR ${level.id}: ${level.name.toUpperCase()} // ${state}`,
       36,
       34
     );
 
-    // Subtle heartbeat dot confirming active animation loop
     ctx.beginPath();
     ctx.arc(22, 29, 4, 0, Math.PI * 2);
     ctx.fillStyle = `rgba(0, 229, 255, ${(0.35 + pulse * 0.65).toFixed(2)})`;

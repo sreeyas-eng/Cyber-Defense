@@ -42,3 +42,15 @@ export function lerp(a, b, t) {
 export function distance(x1, y1, x2, y2) {
   return Math.hypot(x2 - x1, y2 - y1);
 }
+
+let idSequence = 0;
+
+/**
+ * Generate a collision-free local identifier with a given prefix.
+ * @param {string} [prefix='id']
+ * @returns {string}
+ */
+export function createId(prefix = 'id') {
+  idSequence += 1;
+  return `${prefix}-${idSequence}`;
+}

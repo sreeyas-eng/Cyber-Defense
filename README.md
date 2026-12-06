@@ -16,15 +16,17 @@ Cyber Defense/
 ├── css/
 │   └── style.css       # Core styles and responsive 16:9 canvas layout
 ├── js/
-│   ├── main.js         # Application bootstrap
+│   ├── main.js         # Application bootstrap & centralized initGame()
 │   ├── game.js         # Core Game loop and subsystem coordinator
+│   ├── state.js        # Centralized GameStateManager & GAME_STATES
+│   ├── events.js       # Decoupled EventBus & centralized InputEventManager
 │   ├── player.js       # Firewall resource budget, score, and integrity state
-│   ├── network.js      # Network nodes, links, and topology rendering
+│   ├── network.js      # Reusable NetworkNode structure and topology renderer
 │   ├── firewall.js     # Firewall units and allocation manager
-│   ├── enemies.js      # Incoming cyberattack entities and wave manager
-│   ├── levels.js       # Sector/level definitions and progression manager
-│   ├── ui.js           # HUD and overlay DOM synchronization
-│   └── utils.js        # Shared math helpers and color constants
+│   ├── enemies.js      # Reusable CyberThreat structure and EnemyManager
+│   ├── levels.js       # Three-level configuration and LevelManager
+│   ├── ui.js           # HUD and state overlay synchronization
+│   └── utils.js        # Shared math helpers, ID generator, and color constants
 ├── assets/
 │   ├── images/         # Sprites, icons, and visual assets
 │   └── sounds/         # Sound effects and audio assets

@@ -4,7 +4,7 @@ let activeGame = null;
 
 /**
  * Centralized game initialization entry point.
- * Ensures a single Canvas and animation loop are active at any time.
+ * Ensures a single Canvas, event setup, and animation loop are active at any time.
  *
  * @param {object} [configOverrides]
  * @returns {Game}
@@ -15,9 +15,9 @@ export function initGame(configOverrides = {}) {
     throw new Error('Could not locate #game-canvas element.');
   }
 
-  // Stop any existing loop before re-initializing to prevent duplicate loops.
+  // Tear down any existing instance to prevent duplicate loops or leaked listeners.
   if (activeGame) {
-    activeGame.stop();
+    activeGame.destroy();
   }
 
   const mergedConfig = {
