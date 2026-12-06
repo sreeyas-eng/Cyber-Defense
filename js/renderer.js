@@ -680,6 +680,43 @@ export function drawFeedbackBanner(ctx, width, height, feedback) {
 }
 
 /**
+ * Draw a non-overlapping guided training / objective bar cleanly near the top of the Canvas.
+ * Positioned below telemetry header and well above network nodes.
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {number} width
+ * @param {{ tag?: string, text: string, tone?: 'cyan' | 'amber' } | null} trainingBanner
+ */
+export function drawTrainingBanner(ctx, width, trainingBanner) {
+  if (!ctx || !trainingBanner || !trainingBanner.text) return;
+
+  const isAmber = trainingBanner.tone === 'amber';
+  const label = trainingBanner.tag
+    ? `${trainingBanner.tag} · ${trainingBanner.text}`
+    : trainingBanner.text;
+
+  ctx.save();
+  ctx.font = '600 12px ui-monospace, "Cascadia Code", Consolas, monospace';
+  const metrics = ctx.measureText(label);
+  const boxWidth = Math.min(width - 96, metrics.width + 32);
+  const boxHeight = 28;
+  const x = (width - boxWidth) / 2;
+  const y = 60;
+
+  ctx.fillStyle = isAmber ? 'rgba(28, 20, 8, 0.88)' : 'rgba(6, 20, 44, 0.88)';
+  ctx.fillRect(x, y, boxWidth, boxHeight);
+
+  ctx.strokeStyle = isAmber ? 'rgba(245, 158, 11, 0.72)' : 'rgba(0, 229, 255, 0.62)';
+  ctx.lineWidth = 1.25;
+  ctx.strokeRect(x + 0.5, y + 0.5, boxWidth - 1, boxHeight - 1);
+
+  ctx.fillStyle = isAmber ? '#fde68a' : '#cffafe';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, width / 2, y + boxHeight / 2 + 0.5);
+  ctx.restore();
+}
+
+/**
  * Pre-render static background layers onto an offscreen canvas for fast per-frame blitting.
  * @param {number} width
  * @param {number} height

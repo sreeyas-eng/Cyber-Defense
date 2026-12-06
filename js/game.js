@@ -1,5 +1,5 @@
 import { COLORS } from './utils.js';
-import { createBackgroundLayer, drawBackgroundGrid, drawFeedbackBanner } from './renderer.js';
+import { createBackgroundLayer, drawBackgroundGrid, drawFeedbackBanner, drawTrainingBanner } from './renderer.js';
 import { EventBus, InputEventManager } from './events.js';
 import { GAME_STATES, GameStateManager } from './state.js';
 import { Player } from './player.js';
@@ -79,6 +79,7 @@ export class Game {
 
     this.difficulty = this.config.defaultDifficulty;
     this.gameOverReason = null;
+    this.awaitingLevelIntro = false;
 
     this.running = false;
     this.rafId = null;
@@ -116,7 +117,9 @@ export class Game {
     this._unsubscribers.push(
       this.eventBus.on('state:changed', ({ to }) => {
         if (to === GAME_STATES.PLAYING) {
-          this.timer.start();
+          if (!this.awaitingLevelIntro) {
+            this.timer.start();
+          }
         } else if (to === GAME_STATES.PAUSED) {
           this.timer.pause();
           this.clearCanvasHover();
@@ -131,6 +134,7 @@ export class Game {
       }),
       this.eventBus.on('level:loaded', () => this.syncUI()),
       this.eventBus.on('ui:start', () => this.startGame()),
+      this.eventBus.on('ui:startLevel', () => this.beginLevelPlay()),
       this.eventBus.on('ui:resume', () => this.resumeGame()),
       this.eventBus.on('ui:pauseToggle', () => this.togglePause()),
       this.eventBus.on('ui:increaseAllocation', () => this.allocateFirewallToSelectedNode()),
@@ -209,7 +213,7 @@ export class Game {
    * @param {boolean} [options.toMenu=false] - Whether to transition to MENU instead of PLAYING.
    * @param {number} [options.levelIndex=0] - Sector index to load.
    */
-  reset({ toMenu = false, levelIndex = 0 } = {}) {
+  reset({ toMenu = false, levelIndex = 0, showIntro = !toMenu } = {}) {
     const level = this.levelManager.loadLevel(levelIndex) || this.levelManager.reset();
 
     if (level.id <= 1) {
@@ -230,8 +234,9 @@ export class Game {
     this.enemyManager.loadWaves(level.waves, level.threatConfig);
     this.blockerManager.loadForLevel(level.blockerConfig, this.network);
 
-    this.difficulty = this.config.defaultDifficulty;
+    this.difficulty = level.difficultyLabel || this.config.defaultDifficulty;
     this.gameOverReason = null;
+    this.awaitingLevelIntro = !toMenu && Boolean(showIntro && level.intro);
     this.deltaTime = 0;
     this.elapsedTime = 0;
     this.frameCount = 0;
@@ -242,7 +247,7 @@ export class Game {
     const targetState = toMenu ? GAME_STATES.MENU : GAME_STATES.PLAYING;
     this.timer.resetRun({
       timeLimit: level.timeLimitSeconds ?? null,
-      startRunning: targetState === GAME_STATES.PLAYING,
+      startRunning: targetState === GAME_STATES.PLAYING && !this.awaitingLevelIntro,
     });
     this.stateManager.reset(targetState);
 
@@ -276,7 +281,22 @@ export class Game {
     if (!this.stateManager.is(GAME_STATES.MENU)) {
       return false;
     }
-    this.reset({ toMenu: false, levelIndex: 0 });
+    this.reset({ toMenu: false, levelIndex: 0, showIntro: true });
+    return true;
+  }
+
+  /**
+   * Dismiss the active level introduction overlay and begin active gameplay.
+   * @returns {boolean}
+   */
+  beginLevelPlay() {
+    if (!this.stateManager.is(GAME_STATES.PLAYING) || !this.awaitingLevelIntro) {
+      return false;
+    }
+    this.awaitingLevelIntro = false;
+    this.timer.start();
+    this.eventBus.emit('level:started', { level: this.levelManager.getCurrentLevelNumber() });
+    this.syncUI();
     return true;
   }
 
@@ -301,6 +321,9 @@ export class Game {
    * @returns {boolean}
    */
   togglePause() {
+    if (this.awaitingLevelIntro) {
+      return false;
+    }
     if (this.stateManager.is(GAME_STATES.PLAYING)) {
       return this.pauseGame();
     }
@@ -365,6 +388,8 @@ export class Game {
     }
 
     this.gameOverReason = null;
+    this.difficulty = next.difficultyLabel || this.config.defaultDifficulty;
+    this.awaitingLevelIntro = Boolean(next.intro);
     this.player.configureForLevel({
       startingResources: next.startingResources,
       maxResources: next.maxResources ?? next.startingResources,
@@ -378,7 +403,7 @@ export class Game {
     this.player.setScore(this.scoreManager.getTotalScore());
     this.timer.configureLevel({
       timeLimit: next.timeLimitSeconds ?? null,
-      startRunning: true,
+      startRunning: !this.awaitingLevelIntro,
     });
 
     return this.setState(GAME_STATES.PLAYING, { level: next.id });
@@ -419,6 +444,8 @@ export class Game {
     const state = this.getState();
     if (state === GAME_STATES.MENU) {
       this.startGame();
+    } else if (state === GAME_STATES.PLAYING && this.awaitingLevelIntro) {
+      this.beginLevelPlay();
     } else if (state === GAME_STATES.PLAYING && this.enemyManager.isAwaitingLaunch()) {
       this.launchCurrentWave();
     } else if (state === GAME_STATES.LEVEL_COMPLETE) {
@@ -433,7 +460,7 @@ export class Game {
    * @returns {boolean}
    */
   launchCurrentWave() {
-    if (!this.stateManager.is(GAME_STATES.PLAYING)) {
+    if (!this.stateManager.is(GAME_STATES.PLAYING) || this.awaitingLevelIntro) {
       return false;
     }
     if (!this.enemyManager.launchWaves()) {
@@ -467,7 +494,7 @@ export class Game {
    * @returns {boolean}
    */
   canInteractWithBoard() {
-    if (this.stateManager.is(GAME_STATES.PLAYING)) {
+    if (this.stateManager.is(GAME_STATES.PLAYING) && !this.awaitingLevelIntro) {
       return true;
     }
     if (this.stateManager.is(GAME_STATES.PAUSED)) {
@@ -733,7 +760,7 @@ export class Game {
    * @param {number} y
    */
   handleCanvasHover(x, y) {
-    if (!this.stateManager.is(GAME_STATES.PLAYING)) {
+    if (!this.stateManager.is(GAME_STATES.PLAYING) || this.awaitingLevelIntro) {
       this.clearCanvasHover();
       return;
     }
@@ -942,6 +969,14 @@ export class Game {
 
     const activeNodesCount = this.network.nodes.filter((node) => !node.isDestroyed()).length;
     const totalNodesCount = this.network.nodes.length;
+    const introMeta = level.intro
+      ? [
+          `Difficulty: ${level.difficultyLabel || this.difficulty}`,
+          `Timer: ${level.timeLimitSeconds ? `${level.timeLimitSeconds}s` : 'Unlimited'}`,
+          `Blockers: ${level.blockerConfig?.enabled ? level.blockerConfig.blockers.length : 'None'}`,
+          `Resources: ${level.startingResources} units`,
+        ]
+      : null;
 
     this.ui.update({
       title: this.config.title,
@@ -961,10 +996,13 @@ export class Game {
       level: level.id,
       totalLevels: this.levelManager.getLevelCount(),
       levelName: level.name,
-      difficulty: this.difficulty,
+      difficulty: level.difficultyLabel || this.difficulty,
       networkStatus: this.getNetworkStatus(),
       selectedNode,
       selectedFirewall,
+      awaitingLevelIntro: this.awaitingLevelIntro,
+      levelIntro: level.intro || null,
+      introMeta,
       awaitingWaveLaunch: this.enemyManager.isAwaitingLaunch(),
       gameOverReason: this.gameOverReason,
       status: this.getState(),
@@ -1051,7 +1089,7 @@ export class Game {
       }
     }
 
-    if (!this.stateManager.is(GAME_STATES.PLAYING)) {
+    if (!this.stateManager.is(GAME_STATES.PLAYING) || this.awaitingLevelIntro) {
       return;
     }
 
@@ -1113,7 +1151,53 @@ export class Game {
     this.enemyManager.render(ctx, this.elapsedTime);
 
     this.renderStatusBanner(ctx);
+    drawTrainingBanner(ctx, canvas.width, this.getTrainingBanner());
     drawFeedbackBanner(ctx, canvas.width, canvas.height, this.feedback);
+  }
+
+  /**
+   * Build step-by-step interactive training guidance for Level 1.
+   * Returns null on other levels or when the introduction overlay is active.
+   * @returns {{ tag: string, text: string, tone: 'cyan' | 'amber' } | null}
+   */
+  getTrainingBanner() {
+    const level = this.levelManager.getCurrentLevel();
+    if (!level || level.id !== 1 || !this.stateManager.is(GAME_STATES.PLAYING) || this.awaitingLevelIntro) {
+      return null;
+    }
+
+    const selectedNode = this.network.getSelectedNode();
+    const hasFirewall = this.firewallManager.firewalls.length > 0;
+    const awaitingLaunch = this.enemyManager.isAwaitingLaunch();
+
+    if (awaitingLaunch) {
+      if (!selectedNode && !hasFirewall) {
+        return {
+          tag: 'TRAINING 1/3',
+          text: 'Click any node (e.g. Switch-01 or Relay-N) or press ← / → to select it.',
+          tone: 'cyan',
+        };
+      }
+      if (selectedNode && !hasFirewall) {
+        return {
+          tag: 'TRAINING 2/3',
+          text: `Click "+ Allocate (25)" below (or press F) to shield ${selectedNode.label}.`,
+          tone: 'cyan',
+        };
+      }
+      return {
+        tag: 'TRAINING 3/3',
+        text: 'Shields reduce damage & fire beams! Press "Launch Wave" (or Space) when ready.',
+        tone: 'amber',
+      };
+    }
+
+    const obj = this.enemyManager.getObjectiveProgress();
+    return {
+      tag: 'OBJECTIVE',
+      text: `Protect Core-Vault against Basic Threats (${obj.clearedThreats}/${obj.totalThreats} cleared · Wave ${obj.currentWave}/${obj.totalWaves})`,
+      tone: 'cyan',
+    };
   }
 
   /**

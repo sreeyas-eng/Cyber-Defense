@@ -200,6 +200,9 @@ export class UI {
     networkStatus,
     selectedNode = null,
     selectedFirewall = null,
+    awaitingLevelIntro = false,
+    levelIntro = null,
+    introMeta = null,
     awaitingWaveLaunch = false,
     gameOverReason = null,
     status,
@@ -274,12 +277,13 @@ export class UI {
       maxResources,
       selectedNode,
       selectedFirewall,
+      awaitingLevelIntro,
       awaitingWaveLaunch,
       status,
     });
 
     if (this.launchWaveBtnEl) {
-      const canLaunch = status === GAME_STATES.PLAYING && awaitingWaveLaunch;
+      const canLaunch = status === GAME_STATES.PLAYING && !awaitingLevelIntro && awaitingWaveLaunch;
       this.launchWaveBtnEl.disabled = !canLaunch;
       this.launchWaveBtnEl.textContent = awaitingWaveLaunch
         ? 'Launch Wave'
@@ -290,7 +294,8 @@ export class UI {
 
     if (this.pauseBtnEl) {
       const isPaused = status === GAME_STATES.PAUSED;
-      const canTogglePause = status === GAME_STATES.PLAYING || isPaused;
+      const canTogglePause =
+        !awaitingLevelIntro && (status === GAME_STATES.PLAYING || isPaused);
       this.pauseBtnEl.textContent = isPaused ? 'Resume' : 'Pause';
       this.pauseBtnEl.disabled = !canTogglePause;
     }
@@ -299,7 +304,17 @@ export class UI {
       this.restartBtnEl.disabled = status === GAME_STATES.MENU;
     }
 
-    this.renderOverlay(status, { level, score, levelScore, scoreBreakdown, gameOverReason });
+    this.renderOverlay(status, {
+      level,
+      levelName,
+      score,
+      levelScore,
+      scoreBreakdown,
+      gameOverReason,
+      awaitingLevelIntro,
+      levelIntro,
+      introMeta,
+    });
   }
 
   /**
@@ -311,10 +326,11 @@ export class UI {
     maxResources,
     selectedNode,
     selectedFirewall,
+    awaitingLevelIntro,
     awaitingWaveLaunch,
     status,
   }) {
-    const isPlaying = status === GAME_STATES.PLAYING;
+    const canEditAllocation = status === GAME_STATES.PLAYING && !awaitingLevelIntro;
 
     if (this.allocNodeNameEl && this.allocNodeDetailsEl) {
       if (selectedNode) {
@@ -348,7 +364,7 @@ export class UI {
     }
 
     if (this.increaseBtnEl) {
-      this.increaseBtnEl.disabled = !isPlaying;
+      this.increaseBtnEl.disabled = !canEditAllocation;
       if (selectedFirewall) {
         this.increaseBtnEl.textContent = selectedFirewall.canUpgrade()
           ? `+ Upgrade (${FIREWALL_CONFIG.upgradeCost})`
@@ -359,7 +375,7 @@ export class UI {
     }
 
     if (this.decreaseBtnEl) {
-      this.decreaseBtnEl.disabled = !isPlaying;
+      this.decreaseBtnEl.disabled = !canEditAllocation;
       if (!selectedFirewall) {
         this.decreaseBtnEl.textContent = '- Decrease';
       } else if (selectedFirewall.level > 1) {
@@ -387,6 +403,69 @@ export class UI {
   renderOverlay(state, scoreSummary = {}) {
     if (!this.overlayEl) return;
 
+    // Show interactive Level Introduction modal before active level play begins
+    if (state === GAME_STATES.PLAYING && scoreSummary.awaitingLevelIntro && scoreSummary.levelIntro) {
+      const { levelIntro, introMeta } = scoreSummary;
+      const card = document.createElement('div');
+      card.className = 'overlay-card';
+      card.dataset.state = 'LEVEL_INTRO';
+
+      const heading = document.createElement('h2');
+      heading.textContent =
+        levelIntro.heading || `LEVEL ${scoreSummary.level}: ${(scoreSummary.levelName || '').toUpperCase()}`;
+      card.appendChild(heading);
+
+      if (Array.isArray(introMeta) && introMeta.length > 0) {
+        const chips = document.createElement('div');
+        chips.className = 'intro-meta-chips';
+        for (const text of introMeta) {
+          const chip = document.createElement('span');
+          chip.className = 'intro-chip';
+          chip.textContent = text;
+          chips.appendChild(chip);
+        }
+        card.appendChild(chips);
+      }
+
+      if (levelIntro.objective) {
+        const objectiveBox = document.createElement('div');
+        objectiveBox.className = 'intro-objective';
+        objectiveBox.textContent = `Objective: ${levelIntro.objective}`;
+        card.appendChild(objectiveBox);
+      }
+
+      if (Array.isArray(levelIntro.highlights) && levelIntro.highlights.length > 0) {
+        const list = document.createElement('ul');
+        list.className = 'intro-highlights';
+        for (const line of levelIntro.highlights) {
+          const item = document.createElement('li');
+          item.textContent = line;
+          list.appendChild(item);
+        }
+        card.appendChild(list);
+      }
+
+      const actions = document.createElement('div');
+      actions.className = 'overlay-actions';
+
+      const startBtn = document.createElement('button');
+      startBtn.type = 'button';
+      startBtn.className = 'btn';
+      startBtn.dataset.action = 'ui:startLevel';
+      startBtn.textContent = 'Start Level';
+
+      const menuBtn = document.createElement('button');
+      menuBtn.type = 'button';
+      menuBtn.className = 'btn btn-secondary';
+      menuBtn.dataset.action = 'ui:menu';
+      menuBtn.textContent = 'Main Menu';
+
+      actions.append(startBtn, menuBtn);
+      card.appendChild(actions);
+      this.overlayEl.replaceChildren(card);
+      return;
+    }
+
     const template = STATE_OVERLAY_COPY[state];
     if (!template) {
       if (this.overlayEl.childElementCount > 0) {
@@ -410,6 +489,9 @@ export class UI {
       scoreSummary.gameOverReason === 'critical_nodes_destroyed'
     ) {
       message.textContent = 'All critical network nodes were destroyed. Restart to defend again.';
+    } else if (state === GAME_STATES.LEVEL_COMPLETE && scoreSummary.level === 1) {
+      message.textContent =
+        'Level 1: Network Training complete! You successfully defended Core-Vault against all Basic Threats. Press Continue to advance.';
     } else if (state === GAME_STATES.LEVEL_COMPLETE && scoreSummary.level) {
       message.textContent = `Sector ${scoreSummary.level} cleared with critical nodes intact. Continue to the next sector.`;
     } else {

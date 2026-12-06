@@ -147,19 +147,29 @@ export function createBlockerConfig({
 export const LEVELS = Object.freeze([
   {
     id: 1,
-    name: 'Perimeter Gateway',
-    description: 'Defend the outer gateway against initial intrusion probes.',
-    startingResources: 100,
-    maxResources: 125,
+    name: 'Network Training',
+    difficultyLabel: 'Easy',
+    description: 'Single-screen training sector covering node selection, firewall allocation, and Basic Threat defense.',
+    startingResources: 120,
+    maxResources: 150,
     coreIntegrity: 100,
-    difficultyMultiplier: 1.0,
+    difficultyMultiplier: 0.85,
     timeLimitSeconds: null,
+    intro: {
+      heading: 'LEVEL 1: NETWORK TRAINING',
+      objective: 'Allocate firewall units to protect Core-Vault and survive both Basic Threat attack waves.',
+      highlights: [
+        '1. Node Selection: Click any active node (or press ← / →) to inspect its health and defense.',
+        '2. Firewall Allocation: Click "+ Allocate (25)" (or press F / +) to deploy shields with zero time pressure.',
+        '3. Defense & Combat: Shields reduce damage and fire interception beams at Basic Threats. Click Launch Wave when ready!',
+      ],
+    },
     threatConfig: {
       availableThreats: ['basic'],
       speedMultiplier: 0.9,
       healthMultiplier: 1.0,
-      attackMultiplier: 1.0,
-      maxActiveThreats: 10,
+      attackMultiplier: 1.25,
+      maxActiveThreats: 12,
       initialDelay: 0.6,
       waveDelay: 2.5,
       // Level 1 lets beginners allocate and redistribute firewalls with zero time pressure
@@ -174,8 +184,8 @@ export const LEVELS = Object.freeze([
         { id: 'l1-entry-1', label: 'Ingress-A', x: 180, y: 360, type: 'entry', shape: 'circle', maxHealth: 100 },
         { id: 'l1-relay-1', label: 'Relay-N', x: 520, y: 220, type: 'relay', shape: 'hexagon', maxHealth: 100 },
         { id: 'l1-relay-2', label: 'Relay-S', x: 520, y: 500, type: 'relay', shape: 'hexagon', maxHealth: 100 },
-        { id: 'l1-relay-3', label: 'Switch-01', x: 840, y: 360, type: 'relay', shape: 'hexagon', maxHealth: 120 },
-        { id: 'l1-core-1', label: 'Core-Vault', x: 1100, y: 360, type: 'core', shape: 'hexagon', maxHealth: 150, baseDefense: 10 },
+        { id: 'l1-relay-3', label: 'Switch-01', x: 840, y: 360, type: 'relay', shape: 'hexagon', maxHealth: 110 },
+        { id: 'l1-core-1', label: 'Core-Vault', x: 1100, y: 360, type: 'core', shape: 'hexagon', maxHealth: 100, baseDefense: 5 },
       ],
       links: [
         ['l1-entry-1', 'l1-relay-1'],
@@ -186,19 +196,29 @@ export const LEVELS = Object.freeze([
       ],
     }),
     waves: [
-      { wave: 1, threatType: 'basic', count: 4, interval: 1.9, entryNodeId: 'l1-entry-1' },
-      { wave: 2, threatType: 'basic', count: 5, interval: 1.5, entryNodeId: 'l1-entry-1', delay: 2.5 },
+      { wave: 1, threatType: 'basic', count: 5, interval: 2.0, entryNodeId: 'l1-entry-1' },
+      { wave: 2, threatType: 'basic', count: 7, interval: 1.5, entryNodeId: 'l1-entry-1', delay: 2.5 },
     ],
   },
   {
     id: 2,
     name: 'Core Routing Matrix',
+    difficultyLabel: 'Normal',
     description: 'Protect dual-ingress backbone relays from coordinated packet floods.',
     startingResources: 140,
     maxResources: 180,
     coreIntegrity: 100,
     difficultyMultiplier: 1.25,
     timeLimitSeconds: 80,
+    intro: {
+      heading: 'LEVEL 2: CORE ROUTING MATRIX',
+      objective: 'Contain Basic and Fast threats across dual ingress points within 01:20 while sentinels patrol the corridors.',
+      highlights: [
+        'Fast Threats unlocked: High-speed red chevrons require layered firewall interception.',
+        'Moving Blockers active: Patrol sentinels deflect threats laterally around lanes.',
+        'Containment Timer: Neutralize all 3 waves before 01:20 expires.',
+      ],
+    },
     threatConfig: {
       availableThreats: ['basic', 'fast'],
       speedMultiplier: 1.1,
@@ -271,12 +291,22 @@ export const LEVELS = Object.freeze([
   {
     id: 3,
     name: 'Sovereign Data Vault',
+    difficultyLabel: 'Hard',
     description: 'Contain high-severity ransomware and worm swarms targeting the root vault.',
     startingResources: 180,
     maxResources: 240,
     coreIntegrity: 100,
     difficultyMultiplier: 1.5,
     timeLimitSeconds: 68,
+    intro: {
+      heading: 'LEVEL 3: SOVEREIGN DATA VAULT',
+      objective: 'Survive all 4 waves including Heavy Attacks within 01:08 with Root-Vault intact.',
+      highlights: [
+        'Heavy Threats unlocked: Armored octagons inflict severe damage and require upgraded Lv.2–Lv.3 firewalls.',
+        'Tighter Timing: 3 fast patrol blockers deflect threats under a 01:08 containment window.',
+        'Redistribute units dynamically as frontline relays take pressure.',
+      ],
+    },
     threatConfig: {
       availableThreats: ['basic', 'fast', 'heavy'],
       speedMultiplier: 1.2,
