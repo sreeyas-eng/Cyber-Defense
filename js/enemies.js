@@ -1,4 +1,4 @@
-import { COLORS, createId, entitiesCollide } from './utils.js';
+import { COLORS, clamp, createId, entitiesCollide } from './utils.js';
 import { drawGlowEffect, drawNodeHealthBar, drawPolygonPath } from './renderer.js';
 
 export const THREAT_TYPES = Object.freeze({
@@ -124,10 +124,57 @@ export class CyberThreat {
     this.neutralized = false;
     this.reachedCore = false;
     this.coreDamageApplied = false;
+    this.obstructionTimer = 0;
+    this.obstructionSlowFactor = 1;
+    this.redirectTimer = 0;
+    this.redirectDuration = 0;
+    this.redirectVx = 0;
+    this.redirectVy = 0;
+    this.redirectFlashTimer = 0;
+    this.safeBounds = null;
     /** @type {Set<string>} */
     this.damagedNodes = new Set();
     /** @type {Map<string, number>} */
     this.nodeHitTimers = new Map();
+  }
+
+  /**
+   * Temporarily obstruct and laterally redirect this threat after colliding with a moving blocker.
+   * Ensures clean separation without trapping or invalidating the threat path.
+   * @param {{
+   *   pushX?: number,
+   *   pushY?: number,
+   *   redirectVx?: number,
+   *   redirectVy?: number,
+   *   obstructDuration?: number,
+   *   redirectDuration?: number,
+   *   slowFactor?: number
+   * }} redirection
+   * @param {{ minX: number, maxX: number, minY: number, maxY: number } | null} [safeBounds=null]
+   */
+  applyObstruction(redirection = {}, safeBounds = null) {
+    if (!this.isAlive()) return;
+
+    if (Number.isFinite(redirection.pushX)) {
+      this.x = redirection.pushX;
+    }
+    if (Number.isFinite(redirection.pushY)) {
+      this.y = redirection.pushY;
+    }
+    if (safeBounds) {
+      this.safeBounds = safeBounds;
+    }
+
+    this.obstructionTimer = Math.max(
+      this.obstructionTimer,
+      redirection.obstructDuration ?? 0.24
+    );
+    this.obstructionSlowFactor = redirection.slowFactor ?? 0.25;
+    this.redirectVx = redirection.redirectVx ?? 0;
+    this.redirectVy = redirection.redirectVy ?? 0;
+    this.redirectDuration = Math.max(0.05, redirection.redirectDuration ?? 0.72);
+    this.redirectTimer = this.redirectDuration;
+    this.redirectFlashTimer = 0.48;
   }
 
   /**
@@ -215,6 +262,27 @@ export class CyberThreat {
   updateMovement(dt, network, onReachNode) {
     if (!this.isAlive() || !network || dt <= 0) return;
 
+    if (this.redirectFlashTimer > 0) {
+      this.redirectFlashTimer = Math.max(0, this.redirectFlashTimer - dt);
+    }
+
+    let moveSpeedFactor = 1;
+    if (this.obstructionTimer > 0) {
+      this.obstructionTimer = Math.max(0, this.obstructionTimer - dt);
+      moveSpeedFactor = this.obstructionSlowFactor;
+    }
+
+    if (this.redirectTimer > 0 && this.redirectDuration > 0) {
+      const weight = this.redirectTimer / this.redirectDuration;
+      this.x += this.redirectVx * weight * dt;
+      this.y += this.redirectVy * weight * dt;
+      if (this.safeBounds) {
+        this.x = clamp(this.x, this.safeBounds.minX, this.safeBounds.maxX);
+        this.y = clamp(this.y, this.safeBounds.minY, this.safeBounds.maxY);
+      }
+      this.redirectTimer = Math.max(0, this.redirectTimer - dt);
+    }
+
     if (this.allowRepeatedDamage && this.nodeHitTimers.size > 0) {
       for (const [nodeId, remaining] of this.nodeHitTimers.entries()) {
         const nextRemaining = Math.max(0, remaining - dt);
@@ -226,7 +294,7 @@ export class CyberThreat {
       }
     }
 
-    let remainingDistance = this.speed * dt;
+    let remainingDistance = this.speed * moveSpeedFactor * dt;
 
     while (remainingDistance > 0 && this.isAlive()) {
       const targetId = this.getNextTargetId();
@@ -757,6 +825,16 @@ export class EnemyManager {
       );
 
       this.renderThreatSymbol(ctx, threat, pulse);
+
+      // Brief violet deflection halo when temporarily obstructed by a moving blocker
+      if (threat.redirectFlashTimer > 0) {
+        const deflectAlpha = Math.min(1, threat.redirectFlashTimer / 0.48);
+        ctx.beginPath();
+        ctx.arc(threat.x, threat.y, threat.radius + 4, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(216, 180, 254, ${(0.85 * deflectAlpha).toFixed(2)})`;
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      }
 
       // Mini health bar above damaged threats
       if (threat.health < threat.maxHealth) {

@@ -6,6 +6,7 @@ import { Player } from './player.js';
 import { Network, NODE_STATES } from './network.js';
 import { FIREWALL_CONFIG, FirewallManager } from './firewall.js';
 import { EnemyManager } from './enemies.js';
+import { BlockerManager } from './blockers.js';
 import { LevelManager } from './levels.js';
 import { UI } from './ui.js';
 
@@ -65,6 +66,7 @@ export class Game {
     this.network = new Network();
     this.firewallManager = new FirewallManager({ eventBus: this.eventBus });
     this.enemyManager = new EnemyManager({ eventBus: this.eventBus });
+    this.blockerManager = new BlockerManager({ eventBus: this.eventBus });
     this.levelManager = new LevelManager({ eventBus: this.eventBus });
     this.ui = new UI({ eventBus: this.eventBus });
 
@@ -195,6 +197,7 @@ export class Game {
     this.network.loadTopology(level.topology);
     this.firewallManager.reset();
     this.enemyManager.loadWaves(level.waves, level.threatConfig);
+    this.blockerManager.loadForLevel(level.blockerConfig, this.network);
 
     this.difficulty = this.config.defaultDifficulty;
     this.deltaTime = 0;
@@ -314,6 +317,7 @@ export class Game {
     this.network.loadTopology(next.topology);
     this.firewallManager.reset();
     this.enemyManager.loadWaves(next.waves, next.threatConfig);
+    this.blockerManager.loadForLevel(next.blockerConfig, this.network);
 
     return this.setState(GAME_STATES.PLAYING, { level: next.id });
   }
@@ -944,6 +948,7 @@ export class Game {
 
     const networkAlertExpired = this.network.update(deltaTime);
     this.firewallManager.update(deltaTime, this.network, this.enemyManager);
+    this.blockerManager.update(deltaTime, this.enemyManager);
     this.enemyManager.update(deltaTime, this.network);
 
     if (networkAlertExpired && this.stateManager.is(GAME_STATES.PLAYING)) {
@@ -978,6 +983,7 @@ export class Game {
 
     this.network.render(ctx, this.elapsedTime);
     this.firewallManager.render(ctx, this.elapsedTime, this.network);
+    this.blockerManager.render(ctx, this.elapsedTime);
     this.enemyManager.render(ctx, this.elapsedTime);
 
     this.renderStatusBanner(ctx);
@@ -1005,13 +1011,16 @@ export class Game {
       state === GAME_STATES.PLAYING && this.enemyManager.isAwaitingLaunch()
         ? ' // PREP PHASE'
         : '';
+    const blockerTag = this.blockerManager.areBlockersEnabled()
+      ? ` // BLOCKERS: ${this.blockerManager.getActiveBlockers().length}`
+      : '';
 
     ctx.save();
     ctx.fillStyle = COLORS.muted;
     ctx.font = '600 13px ui-monospace, "Cascadia Code", Consolas, monospace';
     ctx.textAlign = 'left';
     ctx.fillText(
-      `${this.config.title.toUpperCase()} // SECTOR ${level.id}: ${level.name.toUpperCase()} // ${state}${phaseTag}`,
+      `${this.config.title.toUpperCase()} // SECTOR ${level.id}: ${level.name.toUpperCase()} // ${state}${phaseTag}${blockerTag}`,
       44,
       38
     );

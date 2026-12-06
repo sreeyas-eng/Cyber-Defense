@@ -78,6 +78,70 @@ export function createLevelTopology({ nodes = [], links = [] }) {
 }
 
 /**
+ * Reusable factory for configuring a moving blocker obstacle path and behavior per level.
+ * @param {object} config
+ * @param {string} config.id
+ * @param {string} [config.label]
+ * @param {Array<{ x: number, y: number } | [number, number]>} config.waypoints
+ * @param {number} [config.speed=100]
+ * @param {number} [config.radius=20]
+ * @param {'pingpong' | 'loop'} [config.mode='pingpong']
+ * @param {number} [config.initialProgress=0]
+ * @param {boolean} [config.enabled=true]
+ * @param {number} [config.obstructDuration=0.24]
+ * @param {number} [config.slowFactor=0.25]
+ * @param {number} [config.redirectSpeed=125]
+ * @param {number} [config.redirectDuration=0.72]
+ * @param {number} [config.interactionCooldown=1.25]
+ * @returns {object}
+ */
+export function createBlockerConfig({
+  id,
+  label,
+  waypoints,
+  speed = 100,
+  radius = 20,
+  mode = 'pingpong',
+  initialProgress = 0,
+  enabled = true,
+  obstructDuration = 0.24,
+  slowFactor = 0.25,
+  redirectSpeed = 125,
+  redirectDuration = 0.72,
+  interactionCooldown = 1.25,
+}) {
+  if (!id) {
+    throw new Error('createBlockerConfig requires a unique blocker id.');
+  }
+  if (!Array.isArray(waypoints) || waypoints.length < 2) {
+    throw new Error(`Blocker "${id}" requires at least 2 waypoints.`);
+  }
+
+  const normalizedWaypoints = waypoints.map((pt) =>
+    Object.freeze({
+      x: Array.isArray(pt) ? pt[0] : pt.x,
+      y: Array.isArray(pt) ? pt[1] : pt.y,
+    })
+  );
+
+  return Object.freeze({
+    id,
+    label: label || id,
+    waypoints: Object.freeze(normalizedWaypoints),
+    speed,
+    radius,
+    mode,
+    initialProgress,
+    enabled,
+    obstructDuration,
+    slowFactor,
+    redirectSpeed,
+    redirectDuration,
+    interactionCooldown,
+  });
+}
+
+/**
  * Static sector/level definitions for Cyber Defense (exactly 3 levels).
  */
 export const LEVELS = Object.freeze([
@@ -99,6 +163,10 @@ export const LEVELS = Object.freeze([
       waveDelay: 2.5,
       // Level 1 lets beginners allocate and redistribute firewalls with zero time pressure
       requireLaunchConfirmation: true,
+    },
+    blockerConfig: {
+      enabled: false,
+      blockers: [],
     },
     topology: createLevelTopology({
       nodes: [
@@ -138,6 +206,39 @@ export const LEVELS = Object.freeze([
       initialDelay: 1.4,
       waveDelay: 2.2,
       requireLaunchConfirmation: false,
+    },
+    blockerConfig: {
+      enabled: true,
+      blockers: [
+        createBlockerConfig({
+          id: 'l2-blk-1',
+          label: 'Sentinel-W',
+          speed: 96,
+          radius: 20,
+          initialProgress: 0.2,
+          waypoints: [
+            { x: 310, y: 155 },
+            { x: 310, y: 565 },
+          ],
+          obstructDuration: 0.22,
+          redirectSpeed: 120,
+          redirectDuration: 0.72,
+        }),
+        createBlockerConfig({
+          id: 'l2-blk-2',
+          label: 'Sentinel-E',
+          speed: 112,
+          radius: 20,
+          initialProgress: 0.8,
+          waypoints: [
+            { x: 605, y: 225 },
+            { x: 605, y: 495 },
+          ],
+          obstructDuration: 0.22,
+          redirectSpeed: 130,
+          redirectDuration: 0.75,
+        }),
+      ],
     },
     topology: createLevelTopology({
       nodes: [
@@ -182,6 +283,54 @@ export const LEVELS = Object.freeze([
       initialDelay: 1.2,
       waveDelay: 2.0,
       requireLaunchConfirmation: false,
+    },
+    blockerConfig: {
+      enabled: true,
+      blockers: [
+        createBlockerConfig({
+          id: 'l3-blk-1',
+          label: 'Gate-Alpha',
+          speed: 135,
+          radius: 21,
+          initialProgress: 0.15,
+          waypoints: [
+            { x: 280, y: 150 },
+            { x: 280, y: 570 },
+          ],
+          obstructDuration: 0.24,
+          redirectSpeed: 145,
+          redirectDuration: 0.8,
+        }),
+        createBlockerConfig({
+          id: 'l3-blk-2',
+          label: 'Gate-Beta',
+          speed: 155,
+          radius: 22,
+          initialProgress: 0.75,
+          waypoints: [
+            { x: 560, y: 165 },
+            { x: 590, y: 360 },
+            { x: 560, y: 555 },
+          ],
+          obstructDuration: 0.25,
+          redirectSpeed: 155,
+          redirectDuration: 0.85,
+        }),
+        createBlockerConfig({
+          id: 'l3-blk-3',
+          label: 'Aegis-Core',
+          speed: 170,
+          radius: 23,
+          initialProgress: 0.5,
+          waypoints: [
+            { x: 925, y: 235 },
+            { x: 925, y: 485 },
+          ],
+          obstructDuration: 0.26,
+          redirectSpeed: 165,
+          redirectDuration: 0.85,
+        }),
+      ],
     },
     topology: createLevelTopology({
       nodes: [
