@@ -1156,47 +1156,67 @@ export class Game {
   }
 
   /**
-   * Build step-by-step interactive training guidance for Level 1.
-   * Returns null on other levels or when the introduction overlay is active.
+   * Build step-by-step training guidance for Level 1 or live objective banners for later sectors.
+   * Returns null when the introduction overlay is active or outside PLAYING state.
    * @returns {{ tag: string, text: string, tone: 'cyan' | 'amber' } | null}
    */
   getTrainingBanner() {
     const level = this.levelManager.getCurrentLevel();
-    if (!level || level.id !== 1 || !this.stateManager.is(GAME_STATES.PLAYING) || this.awaitingLevelIntro) {
+    if (!level || !this.stateManager.is(GAME_STATES.PLAYING) || this.awaitingLevelIntro) {
       return null;
     }
 
-    const selectedNode = this.network.getSelectedNode();
-    const hasFirewall = this.firewallManager.firewalls.length > 0;
-    const awaitingLaunch = this.enemyManager.isAwaitingLaunch();
+    if (level.id === 1) {
+      const selectedNode = this.network.getSelectedNode();
+      const hasFirewall = this.firewallManager.firewalls.length > 0;
+      const awaitingLaunch = this.enemyManager.isAwaitingLaunch();
 
-    if (awaitingLaunch) {
-      if (!selectedNode && !hasFirewall) {
+      if (awaitingLaunch) {
+        if (!selectedNode && !hasFirewall) {
+          return {
+            tag: 'TRAINING 1/3',
+            text: 'Click any node (e.g. Switch-01 or Relay-N) or press ← / → to select it.',
+            tone: 'cyan',
+          };
+        }
+        if (selectedNode && !hasFirewall) {
+          return {
+            tag: 'TRAINING 2/3',
+            text: `Click "+ Allocate (25)" below (or press F) to shield ${selectedNode.label}.`,
+            tone: 'cyan',
+          };
+        }
         return {
-          tag: 'TRAINING 1/3',
-          text: 'Click any node (e.g. Switch-01 or Relay-N) or press ← / → to select it.',
-          tone: 'cyan',
+          tag: 'TRAINING 3/3',
+          text: 'Shields reduce damage & fire beams! Press "Launch Wave" (or Space) when ready.',
+          tone: 'amber',
         };
       }
-      if (selectedNode && !hasFirewall) {
-        return {
-          tag: 'TRAINING 2/3',
-          text: `Click "+ Allocate (25)" below (or press F) to shield ${selectedNode.label}.`,
-          tone: 'cyan',
-        };
-      }
+
+      const obj = this.enemyManager.getObjectiveProgress();
       return {
-        tag: 'TRAINING 3/3',
-        text: 'Shields reduce damage & fire beams! Press "Launch Wave" (or Space) when ready.',
-        tone: 'amber',
+        tag: 'OBJECTIVE',
+        text: `Protect Core-Vault against Basic Threats (${obj.clearedThreats}/${obj.totalThreats} cleared · Wave ${obj.currentWave}/${obj.totalWaves})`,
+        tone: 'cyan',
       };
     }
 
     const obj = this.enemyManager.getObjectiveProgress();
+    const remaining = this.timer.getRemainingTime();
+    const lowTime = remaining !== null && remaining <= 20;
+
+    if (level.id === 2) {
+      return {
+        tag: 'LEVEL 2 OBJECTIVE',
+        text: `Contain simultaneous Fast & Heavy attacks (${obj.clearedThreats}/${obj.totalThreats} cleared · Wave ${obj.currentWave}/${obj.totalWaves}) · Redistribute (-/+)`,
+        tone: lowTime ? 'amber' : 'cyan',
+      };
+    }
+
     return {
-      tag: 'OBJECTIVE',
-      text: `Protect Core-Vault against Basic Threats (${obj.clearedThreats}/${obj.totalThreats} cleared · Wave ${obj.currentWave}/${obj.totalWaves})`,
-      tone: 'cyan',
+      tag: `LEVEL ${level.id} OBJECTIVE`,
+      text: `Protect ${level.name} (${obj.clearedThreats}/${obj.totalThreats} cleared · Wave ${obj.currentWave}/${obj.totalWaves})`,
+      tone: lowTime ? 'amber' : 'cyan',
     };
   }
 

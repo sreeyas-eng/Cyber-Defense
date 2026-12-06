@@ -759,9 +759,18 @@ export class EnemyManager {
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0) {
       const interval = Math.max(MIN_SPAWN_INTERVAL, currentWave.interval ?? 1.5);
-      const spawned = this.spawnFromWave(currentWave, network);
-      if (spawned) {
+      const requestedBurst = currentWave.simultaneousCount ?? currentWave.burstCount ?? 1;
+      const burstSize = Math.max(1, Math.min(targetCount - this.waveSpawned, requestedBurst));
+      let spawnedInBurst = 0;
+
+      for (let i = 0; i < burstSize; i += 1) {
+        const spawned = this.spawnFromWave(currentWave, network);
+        if (!spawned) break;
         this.waveSpawned += 1;
+        spawnedInBurst += 1;
+      }
+
+      if (spawnedInBurst > 0) {
         this.spawnTimer = interval;
       } else {
         // Retry shortly if throttled by maxActiveThreats cap
