@@ -103,7 +103,12 @@ export class Game {
     this.unbindEvents();
 
     this._unsubscribers.push(
-      this.eventBus.on('state:changed', () => this.syncUI()),
+      this.eventBus.on('state:changed', ({ to }) => {
+        if (to !== GAME_STATES.PLAYING) {
+          this.clearCanvasHover();
+        }
+        this.syncUI();
+      }),
       this.eventBus.on('level:loaded', () => this.syncUI()),
       this.eventBus.on('ui:start', () => this.startGame()),
       this.eventBus.on('ui:resume', () => this.resumeGame()),
@@ -117,7 +122,9 @@ export class Game {
         }
       }),
       this.eventBus.on('input:confirm', () => this.handleConfirmInput()),
-      this.eventBus.on('input:canvasClick', ({ x, y }) => this.handleCanvasClick(x, y))
+      this.eventBus.on('input:canvasClick', ({ x, y }) => this.handleCanvasClick(x, y)),
+      this.eventBus.on('input:canvasMove', ({ x, y }) => this.handleCanvasHover(x, y)),
+      this.eventBus.on('input:canvasLeave', () => this.clearCanvasHover())
     );
   }
 
@@ -314,19 +321,49 @@ export class Game {
 
   /**
    * Handle pointer click in logical Canvas coordinates during active play.
+   * Rejects selection of destroyed nodes while highlighting selectable nodes.
    * @param {number} x
    * @param {number} y
    */
   handleCanvasClick(x, y) {
     if (!this.stateManager.is(GAME_STATES.PLAYING)) return;
 
-    const clickedNode = this.network.getNodeAt(x, y);
-    for (const node of this.network.nodes) {
-      node.selected = clickedNode ? node.id === clickedNode.id : false;
+    const hitNode = this.network.getNodeAt(x, y);
+    if (hitNode && !hitNode.canSelect()) {
+      this.eventBus.emit('node:selectionRejected', { node: hitNode, reason: 'destroyed' });
+      return;
     }
 
-    if (clickedNode) {
-      this.eventBus.emit('node:selected', { node: clickedNode });
+    const selectedNode = this.network.selectNodeAt(x, y);
+    if (selectedNode) {
+      this.eventBus.emit('node:selected', { node: selectedNode });
+    } else {
+      this.eventBus.emit('node:cleared');
+    }
+  }
+
+  /**
+   * Update node hover state and pointer cursor during active play.
+   * @param {number} x
+   * @param {number} y
+   */
+  handleCanvasHover(x, y) {
+    if (!this.stateManager.is(GAME_STATES.PLAYING)) {
+      this.clearCanvasHover();
+      return;
+    }
+
+    const hoveredNode = this.network.hoverNodeAt(x, y);
+    this.canvas.style.cursor = hoveredNode ? 'pointer' : 'default';
+  }
+
+  /**
+   * Clear node hover highlight and restore default Canvas cursor.
+   */
+  clearCanvasHover() {
+    this.network.clearHover();
+    if (this.canvas) {
+      this.canvas.style.cursor = 'default';
     }
   }
 
@@ -485,6 +522,20 @@ export class Game {
     ctx.arc(32, 34, 4, 0, Math.PI * 2);
     ctx.fillStyle = `rgba(0, 229, 255, ${(0.35 + pulse * 0.65).toFixed(2)})`;
     ctx.fill();
+
+    const inspectedNode = this.network.getSelectedNode() || this.network.getHoveredNode();
+    if (inspectedNode && state === GAME_STATES.PLAYING) {
+      const nodeState = inspectedNode.getState().replace('_', ' ').toUpperCase();
+      const prefix = inspectedNode.selected ? 'SELECTED' : 'TARGET';
+      ctx.fillStyle = COLORS.cyan;
+      ctx.textAlign = 'right';
+      ctx.fillText(
+        `${prefix}: ${inspectedNode.label} [${nodeState} | HP ${inspectedNode.health}/${inspectedNode.maxHealth}]`,
+        this.canvas.width - 32,
+        38
+      );
+    }
+
     ctx.restore();
   }
 }

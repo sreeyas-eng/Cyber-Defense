@@ -11,8 +11,10 @@ export const COLORS = Object.freeze({
   electricBlueBright: '#38bdf8',
   cyanSoft: 'rgba(0, 229, 255, 0.26)',
   green: '#22c55e',
+  amber: '#f59e0b',
   danger: '#ff3b5c',
   dangerSoft: 'rgba(255, 59, 92, 0.28)',
+  destroyed: '#475569',
   text: '#e2ecf7',
   muted: '#8ca6cb',
 });

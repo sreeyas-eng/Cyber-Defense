@@ -107,6 +107,16 @@ export class InputEventManager {
         (event) => this.handleCanvasPointerDown(event),
         { signal }
       );
+      this.canvas.addEventListener(
+        'pointermove',
+        (event) => this.handleCanvasPointerMove(event),
+        { signal }
+      );
+      this.canvas.addEventListener(
+        'pointerleave',
+        () => this.eventBus.emit('input:canvasLeave'),
+        { signal }
+      );
     }
 
     if (this.keyboardTarget) {
@@ -119,19 +129,42 @@ export class InputEventManager {
   }
 
   /**
-   * Translate pointer event coordinates to Canvas logical space and emit.
+   * Convert a pointer event's viewport coordinates into logical Canvas coordinates.
    * @param {PointerEvent} event
+   * @returns {{ x: number, y: number } | null}
    */
-  handleCanvasPointerDown(event) {
+  toCanvasCoordinates(event) {
     const rect = this.canvas.getBoundingClientRect();
-    if (rect.width === 0 || rect.height === 0) return;
+    if (rect.width === 0 || rect.height === 0) return null;
 
     const scaleX = this.canvas.width / rect.width;
     const scaleY = this.canvas.height / rect.height;
-    const x = (event.clientX - rect.left) * scaleX;
-    const y = (event.clientY - rect.top) * scaleY;
+    return {
+      x: (event.clientX - rect.left) * scaleX,
+      y: (event.clientY - rect.top) * scaleY,
+    };
+  }
 
-    this.eventBus.emit('input:canvasClick', { x, y, button: event.button });
+  /**
+   * Translate pointer down coordinates to Canvas logical space and emit.
+   * @param {PointerEvent} event
+   */
+  handleCanvasPointerDown(event) {
+    const coords = this.toCanvasCoordinates(event);
+    if (!coords) return;
+
+    this.eventBus.emit('input:canvasClick', { ...coords, button: event.button });
+  }
+
+  /**
+   * Translate pointer move coordinates to Canvas logical space and emit.
+   * @param {PointerEvent} event
+   */
+  handleCanvasPointerMove(event) {
+    const coords = this.toCanvasCoordinates(event);
+    if (!coords) return;
+
+    this.eventBus.emit('input:canvasMove', coords);
   }
 
   /**

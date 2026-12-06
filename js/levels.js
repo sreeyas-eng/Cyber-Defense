@@ -1,6 +1,81 @@
 export const REQUIRED_LEVEL_COUNT = 3;
 
 /**
+ * Reusable factory for configuring an individual network node's position and properties.
+ * @param {object} config
+ * @param {string} config.id
+ * @param {string} [config.label]
+ * @param {number} config.x
+ * @param {number} config.y
+ * @param {string} [config.type='relay'] - 'entry' | 'relay' | 'core'
+ * @param {'circle' | 'hexagon'} [config.shape]
+ * @param {number} [config.maxHealth=100]
+ * @param {number} [config.health]
+ * @param {number} [config.radius]
+ * @param {string} [config.state]
+ * @returns {object}
+ */
+export function createNodeConfig({
+  id,
+  label,
+  x,
+  y,
+  type = 'relay',
+  shape,
+  maxHealth = 100,
+  health,
+  radius,
+  state,
+}) {
+  if (!id) {
+    throw new Error('createNodeConfig requires a unique node id.');
+  }
+
+  return Object.freeze({
+    id,
+    label: label || id,
+    x,
+    y,
+    type,
+    shape: shape || (type === 'entry' ? 'circle' : 'hexagon'),
+    maxHealth,
+    health: health ?? maxHealth,
+    radius,
+    state,
+  });
+}
+
+/**
+ * Reusable topology builder validating unique node IDs and valid connection endpoints.
+ * @param {object} config
+ * @param {Array<object>} config.nodes
+ * @param {Array<[string, string]>} config.links
+ * @returns {{ nodes: Array<object>, links: Array<[string, string]> }}
+ */
+export function createLevelTopology({ nodes = [], links = [] }) {
+  const normalizedNodes = nodes.map((node) => createNodeConfig(node));
+  const ids = new Set();
+
+  for (const node of normalizedNodes) {
+    if (ids.has(node.id)) {
+      throw new Error(`Duplicate node id "${node.id}" in level topology.`);
+    }
+    ids.add(node.id);
+  }
+
+  for (const [fromId, toId] of links) {
+    if (!ids.has(fromId) || !ids.has(toId)) {
+      throw new Error(`Invalid topology link ["${fromId}", "${toId}"]: unknown node id.`);
+    }
+  }
+
+  return Object.freeze({
+    nodes: Object.freeze(normalizedNodes),
+    links: Object.freeze(links.map((pair) => Object.freeze([...pair]))),
+  });
+}
+
+/**
  * Static sector/level definitions for Cyber Defense (exactly 3 levels).
  */
 export const LEVELS = Object.freeze([
@@ -11,22 +86,22 @@ export const LEVELS = Object.freeze([
     startingResources: 100,
     coreIntegrity: 100,
     difficultyMultiplier: 1.0,
-    topology: {
+    topology: createLevelTopology({
       nodes: [
-        { id: 'entry-1', label: 'Ingress-A', x: 180, y: 360, type: 'entry', maxHealth: 100 },
-        { id: 'relay-1', label: 'Relay-N', x: 520, y: 220, type: 'relay', maxHealth: 100 },
-        { id: 'relay-2', label: 'Relay-S', x: 520, y: 500, type: 'relay', maxHealth: 100 },
-        { id: 'relay-3', label: 'Switch-01', x: 840, y: 360, type: 'relay', maxHealth: 120 },
-        { id: 'core-1', label: 'Core-Vault', x: 1100, y: 360, type: 'core', maxHealth: 150 },
+        { id: 'l1-entry-1', label: 'Ingress-A', x: 180, y: 360, type: 'entry', shape: 'circle', maxHealth: 100 },
+        { id: 'l1-relay-1', label: 'Relay-N', x: 520, y: 220, type: 'relay', shape: 'hexagon', maxHealth: 100 },
+        { id: 'l1-relay-2', label: 'Relay-S', x: 520, y: 500, type: 'relay', shape: 'hexagon', maxHealth: 100 },
+        { id: 'l1-relay-3', label: 'Switch-01', x: 840, y: 360, type: 'relay', shape: 'hexagon', maxHealth: 120 },
+        { id: 'l1-core-1', label: 'Core-Vault', x: 1100, y: 360, type: 'core', shape: 'hexagon', maxHealth: 150 },
       ],
       links: [
-        ['entry-1', 'relay-1'],
-        ['entry-1', 'relay-2'],
-        ['relay-1', 'relay-3'],
-        ['relay-2', 'relay-3'],
-        ['relay-3', 'core-1'],
+        ['l1-entry-1', 'l1-relay-1'],
+        ['l1-entry-1', 'l1-relay-2'],
+        ['l1-relay-1', 'l1-relay-3'],
+        ['l1-relay-2', 'l1-relay-3'],
+        ['l1-relay-3', 'l1-core-1'],
       ],
-    },
+    }),
     waves: [
       { wave: 1, threatType: 'malware', count: 5, interval: 1.5 },
       { wave: 2, threatType: 'ddos', count: 8, interval: 1.1 },
@@ -39,26 +114,26 @@ export const LEVELS = Object.freeze([
     startingResources: 140,
     coreIntegrity: 100,
     difficultyMultiplier: 1.25,
-    topology: {
+    topology: createLevelTopology({
       nodes: [
-        { id: 'entry-1', label: 'Ingress-N', x: 160, y: 210, type: 'entry', maxHealth: 100 },
-        { id: 'entry-2', label: 'Ingress-S', x: 160, y: 510, type: 'entry', maxHealth: 100 },
-        { id: 'relay-1', label: 'Router-N1', x: 460, y: 210, type: 'relay', maxHealth: 100 },
-        { id: 'relay-2', label: 'Router-S1', x: 460, y: 510, type: 'relay', maxHealth: 100 },
-        { id: 'relay-3', label: 'Firewall-Hub', x: 760, y: 360, type: 'relay', maxHealth: 130 },
-        { id: 'relay-4', label: 'Bridge-E', x: 930, y: 360, type: 'relay', maxHealth: 130 },
-        { id: 'core-1', label: 'Core-Vault', x: 1120, y: 360, type: 'core', maxHealth: 175 },
+        { id: 'l2-entry-1', label: 'Ingress-N', x: 160, y: 210, type: 'entry', shape: 'circle', maxHealth: 100 },
+        { id: 'l2-entry-2', label: 'Ingress-S', x: 160, y: 510, type: 'entry', shape: 'circle', maxHealth: 100 },
+        { id: 'l2-relay-1', label: 'Router-N1', x: 460, y: 210, type: 'relay', shape: 'hexagon', maxHealth: 110 },
+        { id: 'l2-relay-2', label: 'Router-S1', x: 460, y: 510, type: 'relay', shape: 'hexagon', maxHealth: 110 },
+        { id: 'l2-relay-3', label: 'Firewall-Hub', x: 750, y: 360, type: 'relay', shape: 'hexagon', maxHealth: 130 },
+        { id: 'l2-relay-4', label: 'Bridge-E', x: 935, y: 360, type: 'relay', shape: 'circle', maxHealth: 130 },
+        { id: 'l2-core-1', label: 'Core-Vault', x: 1120, y: 360, type: 'core', shape: 'hexagon', maxHealth: 175 },
       ],
       links: [
-        ['entry-1', 'relay-1'],
-        ['entry-2', 'relay-2'],
-        ['relay-1', 'relay-2'],
-        ['relay-1', 'relay-3'],
-        ['relay-2', 'relay-3'],
-        ['relay-3', 'relay-4'],
-        ['relay-4', 'core-1'],
+        ['l2-entry-1', 'l2-relay-1'],
+        ['l2-entry-2', 'l2-relay-2'],
+        ['l2-relay-1', 'l2-relay-2'],
+        ['l2-relay-1', 'l2-relay-3'],
+        ['l2-relay-2', 'l2-relay-3'],
+        ['l2-relay-3', 'l2-relay-4'],
+        ['l2-relay-4', 'l2-core-1'],
       ],
-    },
+    }),
     waves: [
       { wave: 1, threatType: 'malware', count: 6, interval: 1.3 },
       { wave: 2, threatType: 'worm', count: 6, interval: 1.2 },
@@ -72,30 +147,30 @@ export const LEVELS = Object.freeze([
     startingResources: 180,
     coreIntegrity: 100,
     difficultyMultiplier: 1.5,
-    topology: {
+    topology: createLevelTopology({
       nodes: [
-        { id: 'entry-1', label: 'Edge-Alpha', x: 150, y: 180, type: 'entry', maxHealth: 100 },
-        { id: 'entry-2', label: 'Edge-Beta', x: 150, y: 540, type: 'entry', maxHealth: 100 },
-        { id: 'relay-1', label: 'DMZ-North', x: 410, y: 220, type: 'relay', maxHealth: 110 },
-        { id: 'relay-2', label: 'DMZ-Center', x: 410, y: 360, type: 'relay', maxHealth: 120 },
-        { id: 'relay-3', label: 'DMZ-South', x: 410, y: 500, type: 'relay', maxHealth: 110 },
-        { id: 'relay-4', label: 'Cluster-A', x: 740, y: 250, type: 'relay', maxHealth: 130 },
-        { id: 'relay-5', label: 'Cluster-B', x: 740, y: 470, type: 'relay', maxHealth: 130 },
-        { id: 'core-1', label: 'Root-Vault', x: 1110, y: 360, type: 'core', maxHealth: 200 },
+        { id: 'l3-entry-1', label: 'Edge-Alpha', x: 150, y: 185, type: 'entry', shape: 'circle', maxHealth: 100 },
+        { id: 'l3-entry-2', label: 'Edge-Beta', x: 150, y: 535, type: 'entry', shape: 'circle', maxHealth: 100 },
+        { id: 'l3-relay-1', label: 'DMZ-North', x: 410, y: 215, type: 'relay', shape: 'hexagon', maxHealth: 120 },
+        { id: 'l3-relay-2', label: 'DMZ-Center', x: 410, y: 360, type: 'relay', shape: 'circle', maxHealth: 125 },
+        { id: 'l3-relay-3', label: 'DMZ-South', x: 410, y: 505, type: 'relay', shape: 'hexagon', maxHealth: 120 },
+        { id: 'l3-relay-4', label: 'Cluster-A', x: 740, y: 250, type: 'relay', shape: 'hexagon', maxHealth: 140 },
+        { id: 'l3-relay-5', label: 'Cluster-B', x: 740, y: 470, type: 'relay', shape: 'hexagon', maxHealth: 140 },
+        { id: 'l3-core-1', label: 'Root-Vault', x: 1110, y: 360, type: 'core', shape: 'hexagon', maxHealth: 200 },
       ],
       links: [
-        ['entry-1', 'relay-1'],
-        ['entry-1', 'relay-2'],
-        ['entry-2', 'relay-2'],
-        ['entry-2', 'relay-3'],
-        ['relay-1', 'relay-4'],
-        ['relay-2', 'relay-4'],
-        ['relay-2', 'relay-5'],
-        ['relay-3', 'relay-5'],
-        ['relay-4', 'core-1'],
-        ['relay-5', 'core-1'],
+        ['l3-entry-1', 'l3-relay-1'],
+        ['l3-entry-1', 'l3-relay-2'],
+        ['l3-entry-2', 'l3-relay-2'],
+        ['l3-entry-2', 'l3-relay-3'],
+        ['l3-relay-1', 'l3-relay-4'],
+        ['l3-relay-2', 'l3-relay-4'],
+        ['l3-relay-2', 'l3-relay-5'],
+        ['l3-relay-3', 'l3-relay-5'],
+        ['l3-relay-4', 'l3-core-1'],
+        ['l3-relay-5', 'l3-core-1'],
       ],
-    },
+    }),
     waves: [
       { wave: 1, threatType: 'worm', count: 8, interval: 1.1 },
       { wave: 2, threatType: 'ddos', count: 12, interval: 0.8 },

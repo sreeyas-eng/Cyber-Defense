@@ -316,6 +316,262 @@ export function drawDigitalDecorations(
 }
 
 /**
+ * Trace a regular polygon path (e.g., hexagon with sides = 6) centered at (x, y).
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {number} x
+ * @param {number} y
+ * @param {number} radius
+ * @param {number} [sides=6]
+ * @param {number} [rotation=-Math.PI / 2]
+ */
+export function drawPolygonPath(ctx, x, y, radius, sides = 6, rotation = -Math.PI / 2) {
+  ctx.beginPath();
+  for (let i = 0; i < sides; i += 1) {
+    const angle = rotation + (i * Math.PI * 2) / sides;
+    const px = x + Math.cos(angle) * radius;
+    const py = y + Math.sin(angle) * radius;
+    if (i === 0) {
+      ctx.moveTo(px, py);
+    } else {
+      ctx.lineTo(px, py);
+    }
+  }
+  ctx.closePath();
+}
+
+/**
+ * Trace either a circle or hexagon path for a network node.
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {number} x
+ * @param {number} y
+ * @param {number} radius
+ * @param {'circle' | 'hexagon'} [shape='hexagon']
+ */
+export function traceNodeShape(ctx, x, y, radius, shape = 'hexagon') {
+  if (shape === 'circle') {
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
+  } else {
+    drawPolygonPath(ctx, x, y, radius, 6, -Math.PI / 6);
+  }
+}
+
+/**
+ * Reusable drawing function for a crisp cyber-styled node health bar.
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {number} x - Center X
+ * @param {number} y - Top-left Y of the bar
+ * @param {number} health
+ * @param {number} maxHealth
+ * @param {object} [options]
+ * @param {number} [options.width=46]
+ * @param {number} [options.height=5]
+ * @param {string} [options.fillColor]
+ */
+export function drawNodeHealthBar(
+  ctx,
+  x,
+  y,
+  health,
+  maxHealth,
+  { width = 46, height = 5, fillColor } = {}
+) {
+  const ratio = maxHealth > 0 ? Math.max(0, Math.min(1, health / maxHealth)) : 0;
+  const left = x - width / 2;
+
+  const barColor =
+    fillColor ||
+    (ratio <= 0
+      ? COLORS.destroyed
+      : ratio <= 0.35
+        ? COLORS.danger
+        : ratio < 0.75
+          ? COLORS.amber
+          : COLORS.green);
+
+  ctx.save();
+  // Dark track background
+  ctx.fillStyle = 'rgba(4, 8, 20, 0.88)';
+  ctx.fillRect(left - 1, y - 1, width + 2, height + 2);
+
+  ctx.strokeStyle = 'rgba(140, 166, 203, 0.35)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(left - 0.5, y - 0.5, width + 1, height + 1);
+
+  if (ratio > 0) {
+    ctx.fillStyle = barColor;
+    ctx.fillRect(left, y, width * ratio, height);
+  }
+  ctx.restore();
+}
+
+const NODE_STYLE_BY_STATE = Object.freeze({
+  healthy: {
+    stroke: COLORS.cyan,
+    innerStroke: 'rgba(56, 189, 248, 0.6)',
+    glow: 'rgba(0, 229, 255, 0.32)',
+    fill: '#081328',
+    barColor: COLORS.green,
+    labelColor: COLORS.text,
+  },
+  protected: {
+    stroke: COLORS.electricBlueBright,
+    innerStroke: 'rgba(0, 229, 255, 0.85)',
+    glow: 'rgba(37, 99, 235, 0.48)',
+    fill: '#0a1c3d',
+    barColor: COLORS.cyan,
+    labelColor: '#bae6fd',
+  },
+  under_attack: {
+    stroke: COLORS.danger,
+    innerStroke: 'rgba(255, 110, 134, 0.85)',
+    glow: 'rgba(255, 59, 92, 0.48)',
+    fill: '#240b16',
+    barColor: COLORS.danger,
+    labelColor: '#fecdd3',
+  },
+  damaged: {
+    stroke: COLORS.amber,
+    innerStroke: 'rgba(251, 191, 36, 0.65)',
+    glow: 'rgba(245, 158, 11, 0.34)',
+    fill: '#1f160a',
+    barColor: COLORS.amber,
+    labelColor: '#fde68a',
+  },
+  destroyed: {
+    stroke: COLORS.destroyed,
+    innerStroke: 'rgba(71, 85, 105, 0.45)',
+    glow: 'rgba(71, 85, 105, 0)',
+    fill: '#090d16',
+    barColor: COLORS.destroyed,
+    labelColor: '#64748b',
+  },
+});
+
+/**
+ * Reusable drawing function for a network node with state styling, glow, health bar, and label.
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {object} node
+ * @param {number} [elapsedTime=0]
+ */
+export function drawNetworkNode(ctx, node, elapsedTime = 0) {
+  const state = typeof node.getState === 'function' ? node.getState() : node.state || 'healthy';
+  const palette = NODE_STYLE_BY_STATE[state] || NODE_STYLE_BY_STATE.healthy;
+  const isDestroyed = state === 'destroyed';
+  const isEntry = node.type === 'entry';
+  const isCore = node.type === 'core';
+  const shape = node.shape || (isEntry ? 'circle' : 'hexagon');
+
+  const strokeColor =
+    state === 'healthy' && isCore
+      ? COLORS.green
+      : state === 'healthy' && isEntry
+        ? COLORS.danger
+        : palette.stroke;
+  const glowColor =
+    state === 'healthy' && isCore
+      ? 'rgba(34, 197, 94, 0.36)'
+      : state === 'healthy' && isEntry
+        ? 'rgba(255, 59, 92, 0.30)'
+        : palette.glow;
+
+  ctx.save();
+
+  // Outer glow halo (brighter when hovered or selected)
+  if (!isDestroyed) {
+    const glowRadius = node.radius * (node.hovered || node.selected ? 2.55 : 2.1);
+    drawGlowEffect(ctx, node.x, node.y, node.radius * 0.35, glowRadius, glowColor, 'rgba(4, 8, 20, 0)');
+  }
+
+  // Hover highlight ring
+  if (node.hovered && !isDestroyed) {
+    traceNodeShape(ctx, node.x, node.y, node.radius + 5, shape);
+    ctx.strokeStyle = 'rgba(0, 229, 255, 0.55)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+
+  // Pulsing alert ring for entry nodes or nodes under attack
+  if (!isDestroyed && (state === 'under_attack' || (isEntry && state === 'healthy'))) {
+    const pulse = 0.5 + 0.5 * Math.sin(elapsedTime * 4);
+    traceNodeShape(ctx, node.x, node.y, node.radius + 5 + pulse * 3.5, shape);
+    ctx.strokeStyle = `rgba(255, 59, 92, ${(0.28 + pulse * 0.52).toFixed(2)})`;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+  }
+
+  // Fortified shield ring for protected nodes
+  if (state === 'protected') {
+    traceNodeShape(ctx, node.x, node.y, node.radius + 5, shape);
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.72)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+
+  // Node body
+  traceNodeShape(ctx, node.x, node.y, node.radius, shape);
+  ctx.fillStyle = palette.fill;
+  ctx.fill();
+  ctx.lineWidth = node.selected ? 3 : 2;
+  ctx.strokeStyle = strokeColor;
+  ctx.stroke();
+
+  // Inner structural accent or destroyed cross-mark
+  if (isDestroyed) {
+    const cross = node.radius * 0.45;
+    ctx.strokeStyle = 'rgba(255, 59, 92, 0.65)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(node.x - cross, node.y - cross);
+    ctx.lineTo(node.x + cross, node.y + cross);
+    ctx.moveTo(node.x + cross, node.y - cross);
+    ctx.lineTo(node.x - cross, node.y + cross);
+    ctx.stroke();
+  } else {
+    traceNodeShape(ctx, node.x, node.y, node.radius * 0.5, shape);
+    ctx.strokeStyle =
+      state === 'healthy' && isCore
+        ? 'rgba(34, 197, 94, 0.72)'
+        : state === 'healthy' && isEntry
+          ? 'rgba(255, 59, 92, 0.65)'
+          : palette.innerStroke;
+    ctx.lineWidth = 1.25;
+    ctx.stroke();
+  }
+
+  // Selection targeting reticle
+  if (node.selected && !isDestroyed) {
+    ctx.save();
+    ctx.strokeStyle = COLORS.cyan;
+    ctx.lineWidth = 1.75;
+    ctx.setLineDash([6, 4]);
+    ctx.lineDashOffset = -elapsedTime * 18;
+    ctx.beginPath();
+    ctx.arc(node.x, node.y, node.radius + 9, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Visual health bar above the node
+  drawNodeHealthBar(ctx, node.x, node.y - node.radius - 13, node.health, node.maxHealth, {
+    fillColor: palette.barColor,
+  });
+
+  // Node label pill below the node
+  ctx.font = '600 12px "Segoe UI", Roboto, sans-serif';
+  ctx.textAlign = 'center';
+  const labelY = node.y + node.radius + 20;
+  const metrics = ctx.measureText(node.label);
+  const padX = 6;
+  ctx.fillStyle = 'rgba(4, 8, 20, 0.82)';
+  ctx.fillRect(node.x - metrics.width / 2 - padX, labelY - 11, metrics.width + padX * 2, 15);
+  ctx.fillStyle = isEntry && state === 'healthy' ? '#fda4af' : palette.labelColor;
+  ctx.fillText(node.label, node.x, labelY);
+
+  ctx.restore();
+}
+
+/**
  * Pre-render static background layers onto an offscreen canvas for fast per-frame blitting.
  * @param {number} width
  * @param {number} height

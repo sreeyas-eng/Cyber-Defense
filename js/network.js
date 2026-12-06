@@ -1,5 +1,5 @@
-import { COLORS, clamp, distance } from './utils.js';
-import { drawGlowEffect, drawGlowingConnection } from './renderer.js';
+import { clamp, createId, distance } from './utils.js';
+import { drawGlowingConnection, drawNetworkNode } from './renderer.js';
 
 export const NODE_TYPES = Object.freeze({
   ENTRY: 'entry',
@@ -7,47 +7,169 @@ export const NODE_TYPES = Object.freeze({
   CORE: 'core',
 });
 
-const NODE_RADIUS_BY_TYPE = Object.freeze({
-  [NODE_TYPES.ENTRY]: 18,
-  [NODE_TYPES.RELAY]: 16,
-  [NODE_TYPES.CORE]: 24,
+export const NODE_STATES = Object.freeze({
+  HEALTHY: 'healthy',
+  PROTECTED: 'protected',
+  UNDER_ATTACK: 'under_attack',
+  DAMAGED: 'damaged',
+  DESTROYED: 'destroyed',
 });
 
+export const NODE_SHAPES = Object.freeze({
+  CIRCLE: 'circle',
+  HEXAGON: 'hexagon',
+});
+
+const NODE_RADIUS_BY_TYPE = Object.freeze({
+  [NODE_TYPES.ENTRY]: 18,
+  [NODE_TYPES.RELAY]: 17,
+  [NODE_TYPES.CORE]: 25,
+});
+
+const ALL_NODE_STATES = new Set(Object.values(NODE_STATES));
+
 /**
- * Reusable data structure representing a single node in the network topology.
+ * Reusable data structure representing a single interactive node in the network topology.
  */
 export class NetworkNode {
   /**
    * @param {object} config
-   * @param {string} config.id
+   * @param {string} [config.id]
    * @param {number} config.x
    * @param {number} config.y
    * @param {string} [config.type='relay'] - 'entry' | 'relay' | 'core'
+   * @param {'circle' | 'hexagon'} [config.shape]
    * @param {string} [config.label]
    * @param {number} [config.maxHealth=100]
+   * @param {number} [config.health]
    * @param {number} [config.radius]
+   * @param {boolean} [config.protected=false]
+   * @param {boolean} [config.underAttack=false]
+   * @param {string} [config.state]
    */
-  constructor({ id, x, y, type = NODE_TYPES.RELAY, label, maxHealth = 100, radius }) {
-    if (!id) {
-      throw new Error('NetworkNode requires a non-empty id.');
-    }
-
-    this.id = id;
-    this.label = label || id;
+  constructor({
+    id,
+    x,
+    y,
+    type = NODE_TYPES.RELAY,
+    shape,
+    label,
+    maxHealth = 100,
+    health,
+    radius,
+    protected: isProtected = false,
+    underAttack = false,
+    state,
+  }) {
+    this.id = id ? String(id) : createId('node');
+    this.label = label || this.id;
     this.x = x;
     this.y = y;
     this.type = type;
-    this.radius = radius ?? NODE_RADIUS_BY_TYPE[type] ?? 16;
+    this.shape = shape || (type === NODE_TYPES.ENTRY ? NODE_SHAPES.CIRCLE : NODE_SHAPES.HEXAGON);
+    this.radius = radius ?? NODE_RADIUS_BY_TYPE[type] ?? 17;
 
     this.maxHealth = maxHealth;
-    this.health = maxHealth;
-    this.compromised = false;
+    this.health = clamp(health ?? maxHealth, 0, maxHealth);
+    this.compromised = this.health === 0;
+
+    this.isProtected = Boolean(isProtected);
+    this.underAttack = Boolean(underAttack);
+    this.hovered = false;
     this.selected = false;
 
     /** @type {string | null} */
     this.firewallId = null;
     /** @type {Set<string>} */
     this.neighbors = new Set();
+
+    if (state) {
+      this.setState(state);
+    }
+  }
+
+  /**
+   * Compute the node's current visual & operational state.
+   * Priority: DESTROYED > UNDER_ATTACK > PROTECTED > DAMAGED > HEALTHY.
+   * @returns {string}
+   */
+  getState() {
+    if (this.health <= 0 || this.compromised) {
+      return NODE_STATES.DESTROYED;
+    }
+    if (this.underAttack) {
+      return NODE_STATES.UNDER_ATTACK;
+    }
+    if (this.isProtected || this.hasFirewall()) {
+      return NODE_STATES.PROTECTED;
+    }
+    if (this.health < this.maxHealth) {
+      return NODE_STATES.DAMAGED;
+    }
+    return NODE_STATES.HEALTHY;
+  }
+
+  /**
+   * Explicitly transition the node into one of the five supported states.
+   * @param {string} nextState
+   * @returns {boolean}
+   */
+  setState(nextState) {
+    if (!ALL_NODE_STATES.has(nextState)) {
+      return false;
+    }
+
+    if (nextState === NODE_STATES.DESTROYED) {
+      this.health = 0;
+      this.compromised = true;
+      this.underAttack = false;
+      this.isProtected = false;
+      this.selected = false;
+      this.hovered = false;
+      return true;
+    }
+
+    // Non-destroyed states require positive health
+    if (this.health <= 0) {
+      this.health = this.maxHealth;
+    }
+    this.compromised = false;
+
+    if (nextState === NODE_STATES.UNDER_ATTACK) {
+      this.underAttack = true;
+    } else if (nextState === NODE_STATES.PROTECTED) {
+      this.underAttack = false;
+      this.isProtected = true;
+    } else if (nextState === NODE_STATES.DAMAGED) {
+      this.underAttack = false;
+      this.isProtected = false;
+      if (this.health >= this.maxHealth) {
+        this.health = Math.max(1, Math.round(this.maxHealth * 0.5));
+      }
+    } else {
+      // HEALTHY
+      this.underAttack = false;
+      this.isProtected = false;
+      this.health = this.maxHealth;
+    }
+
+    return true;
+  }
+
+  /**
+   * Whether the node has been destroyed and rendered non-interactive.
+   * @returns {boolean}
+   */
+  isDestroyed() {
+    return this.getState() === NODE_STATES.DESTROYED;
+  }
+
+  /**
+   * Destroyed nodes cannot be selected by the player.
+   * @returns {boolean}
+   */
+  canSelect() {
+    return !this.isDestroyed();
   }
 
   /**
@@ -77,11 +199,13 @@ export class NetworkNode {
   }
 
   /**
-   * Attach a firewall identifier to this node.
+   * Attach a firewall identifier and mark the node as protected.
    * @param {string} firewallId
    */
   attachFirewall(firewallId) {
+    if (this.isDestroyed()) return;
     this.firewallId = firewallId;
+    this.isProtected = true;
   }
 
   /**
@@ -89,16 +213,47 @@ export class NetworkNode {
    */
   detachFirewall() {
     this.firewallId = null;
+    this.isProtected = false;
   }
 
   /**
-   * Apply damage to the node and update its compromised status.
+   * Toggle active attack alert status (ignored if destroyed).
+   * @param {boolean} active
+   */
+  setUnderAttack(active) {
+    if (this.isDestroyed()) {
+      this.underAttack = false;
+      return;
+    }
+    this.underAttack = Boolean(active);
+  }
+
+  /**
+   * Toggle manual protection status (ignored if destroyed).
+   * @param {boolean} active
+   */
+  setProtected(active) {
+    if (this.isDestroyed()) {
+      this.isProtected = false;
+      return;
+    }
+    this.isProtected = Boolean(active);
+  }
+
+  /**
+   * Apply damage to the node and deselect if destroyed.
    * @param {number} amount
    * @returns {number} Remaining node health.
    */
   takeDamage(amount) {
     this.health = clamp(this.health - Math.max(0, amount), 0, this.maxHealth);
     this.compromised = this.health === 0;
+    if (this.compromised) {
+      this.underAttack = false;
+      this.isProtected = false;
+      this.selected = false;
+      this.hovered = false;
+    }
     return this.health;
   }
 
@@ -114,13 +269,14 @@ export class NetworkNode {
   }
 
   /**
-   * Check whether a canvas coordinate falls within this node's hit radius.
+   * Check whether a canvas coordinate falls within this node's clickable area.
+   * Uses a slight +4px padding so nodes are easy to click accurately.
    * @param {number} px
    * @param {number} py
    * @returns {boolean}
    */
   containsPoint(px, py) {
-    return distance(px, py, this.x, this.y) <= this.radius;
+    return distance(px, py, this.x, this.y) <= this.radius + 4;
   }
 
   /**
@@ -129,13 +285,16 @@ export class NetworkNode {
   reset() {
     this.health = this.maxHealth;
     this.compromised = false;
+    this.isProtected = false;
+    this.underAttack = false;
+    this.hovered = false;
     this.selected = false;
     this.firewallId = null;
   }
 }
 
 /**
- * Manages network nodes and links forming the strategy map.
+ * Manages network nodes, unique ID validation, links, and mouse interaction.
  */
 export class Network {
   constructor() {
@@ -148,12 +307,22 @@ export class Network {
   }
 
   /**
-   * Load nodes and edges from level configuration and populate neighbor links.
+   * Load nodes and edges from level configuration, enforcing unique node IDs.
    * @param {{ nodes?: Array<object>, links?: Array<[string, string]> }} topology
    */
   loadTopology(topology = {}) {
-    this.nodes = (topology.nodes || []).map((node) => new NetworkNode(node));
-    this.nodeMap = new Map(this.nodes.map((node) => [node.id, node]));
+    this.nodes = [];
+    this.nodeMap = new Map();
+
+    for (const nodeConfig of topology.nodes || []) {
+      const node = new NetworkNode(nodeConfig);
+      if (this.nodeMap.has(node.id)) {
+        throw new Error(`Duplicate NetworkNode id detected: "${node.id}"`);
+      }
+      this.nodes.push(node);
+      this.nodeMap.set(node.id, node);
+    }
+
     this.links = [...(topology.links || [])];
 
     for (const [fromId, toId] of this.links) {
@@ -167,7 +336,7 @@ export class Network {
   }
 
   /**
-   * Find a node by its identifier.
+   * Find a node by its unique identifier.
    * @param {string} id
    * @returns {NetworkNode | undefined}
    */
@@ -179,15 +348,105 @@ export class Network {
    * Find the topmost node containing the given canvas coordinates.
    * @param {number} x
    * @param {number} y
+   * @param {object} [options]
+   * @param {boolean} [options.includeDestroyed=true]
    * @returns {NetworkNode | null}
    */
-  getNodeAt(x, y) {
+  getNodeAt(x, y, { includeDestroyed = true } = {}) {
     for (let i = this.nodes.length - 1; i >= 0; i -= 1) {
-      if (this.nodes[i].containsPoint(x, y)) {
-        return this.nodes[i];
+      const node = this.nodes[i];
+      if (!includeDestroyed && node.isDestroyed()) {
+        continue;
+      }
+      if (node.containsPoint(x, y)) {
+        return node;
       }
     }
     return null;
+  }
+
+  /**
+   * Return the currently selected non-destroyed node, if any.
+   * @returns {NetworkNode | null}
+   */
+  getSelectedNode() {
+    return this.nodes.find((node) => node.selected && node.canSelect()) || null;
+  }
+
+  /**
+   * Return the currently hovered non-destroyed node, if any.
+   * @returns {NetworkNode | null}
+   */
+  getHoveredNode() {
+    return this.nodes.find((node) => node.hovered && node.canSelect()) || null;
+  }
+
+  /**
+   * Update hover highlight for interactive (non-destroyed) nodes at (x, y).
+   * @param {number} x
+   * @param {number} y
+   * @returns {NetworkNode | null} The newly hovered node, or null.
+   */
+  hoverNodeAt(x, y) {
+    const hovered = this.getNodeAt(x, y, { includeDestroyed: false });
+    for (const node of this.nodes) {
+      node.hovered = Boolean(hovered && node.id === hovered.id);
+    }
+    return hovered;
+  }
+
+  /**
+   * Clear hover highlight from all nodes.
+   */
+  clearHover() {
+    for (const node of this.nodes) {
+      node.hovered = false;
+    }
+  }
+
+  /**
+   * Clear selection from all nodes.
+   */
+  clearSelection() {
+    for (const node of this.nodes) {
+      node.selected = false;
+    }
+  }
+
+  /**
+   * Select a node by ID if it exists and is not destroyed.
+   * @param {string} id
+   * @returns {boolean}
+   */
+  selectNodeById(id) {
+    const target = this.getNodeById(id);
+    if (!target || !target.canSelect()) {
+      return false;
+    }
+
+    for (const node of this.nodes) {
+      node.selected = node.id === target.id;
+    }
+    return true;
+  }
+
+  /**
+   * Handle mouse click selection at logical Canvas coordinates (x, y).
+   * Clicking a destroyed node never selects it; clicking empty space clears selection.
+   * @param {number} x
+   * @param {number} y
+   * @returns {NetworkNode | null} The selected node, or null if none/destroyed.
+   */
+  selectNodeAt(x, y) {
+    const clicked = this.getNodeAt(x, y);
+    if (clicked && !clicked.canSelect()) {
+      return null;
+    }
+
+    for (const node of this.nodes) {
+      node.selected = Boolean(clicked && node.id === clicked.id);
+    }
+    return clicked;
   }
 
   /**
@@ -204,113 +463,43 @@ export class Network {
    * @param {number} _dt
    */
   update(_dt) {
-    // Placeholder for packet routing and node telemetry updates.
+    // Ensure destroyed nodes never remain selected or hovered.
+    for (const node of this.nodes) {
+      if (node.isDestroyed()) {
+        node.selected = false;
+        node.hovered = false;
+      }
+    }
   }
 
   /**
-   * Render glowing network links, nodes, and threat ingress indicators onto the canvas.
+   * Render glowing network links and interactive nodes onto the canvas.
    * @param {CanvasRenderingContext2D} ctx
    * @param {number} [elapsedTime=0]
    */
   render(ctx, elapsedTime = 0) {
     ctx.save();
 
-    // Render glowing connections with subtle traveling data pulses
+    // Render connections between nodes
     for (let i = 0; i < this.links.length; i += 1) {
       const [fromId, toId] = this.links[i];
       const from = this.getNodeById(fromId);
       const to = this.getNodeById(toId);
       if (!from || !to) continue;
 
-      const pulseProgress = (elapsedTime * 0.42 + i * 0.21) % 1;
+      const linkBroken = from.isDestroyed() || to.isDestroyed();
+      const pulseProgress = linkBroken ? -1 : (elapsedTime * 0.42 + i * 0.21) % 1;
+
       drawGlowingConnection(ctx, from.x, from.y, to.x, to.y, {
+        outerColor: linkBroken ? 'rgba(255, 59, 92, 0.14)' : 'rgba(37, 99, 235, 0.28)',
+        innerColor: linkBroken ? 'rgba(100, 116, 139, 0.4)' : 'rgba(0, 229, 255, 0.72)',
         pulseProgress,
       });
     }
 
-    // Render nodes with type-specific glow halos and clean typography
+    // Render nodes (hover/selected nodes drawn cleanly with state visuals, health bars, labels)
     for (const node of this.nodes) {
-      const isCore = node.type === NODE_TYPES.CORE;
-      const isEntry = node.type === NODE_TYPES.ENTRY;
-
-      const glowColor = node.compromised || isEntry
-        ? 'rgba(255, 59, 92, 0.34)'
-        : isCore
-          ? 'rgba(34, 197, 94, 0.36)'
-          : 'rgba(0, 229, 255, 0.30)';
-
-      drawGlowEffect(
-        ctx,
-        node.x,
-        node.y,
-        node.radius * 0.4,
-        node.radius * 2.15,
-        glowColor,
-        'rgba(4, 8, 20, 0)'
-      );
-
-      // Red cyberattack ingress pulse ring on entry nodes
-      if (isEntry && !node.compromised) {
-        const pulse = 0.5 + 0.5 * Math.sin(elapsedTime * 3.2);
-        ctx.beginPath();
-        ctx.arc(node.x, node.y, node.radius + 5 + pulse * 3, 0, Math.PI * 2);
-        ctx.strokeStyle = `rgba(255, 59, 92, ${(0.25 + pulse * 0.45).toFixed(2)})`;
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-      }
-
-      // Main node body
-      ctx.beginPath();
-      ctx.arc(node.x, node.y, node.radius, 0, Math.PI * 2);
-      ctx.fillStyle = node.compromised ? '#2a0f18' : '#081328';
-      ctx.fill();
-
-      ctx.lineWidth = node.selected ? 3 : 2;
-      ctx.strokeStyle = node.compromised || isEntry
-        ? COLORS.danger
-        : isCore
-          ? COLORS.green
-          : COLORS.cyan;
-      ctx.stroke();
-
-      // Inner structural ring
-      ctx.beginPath();
-      ctx.arc(node.x, node.y, node.radius * 0.48, 0, Math.PI * 2);
-      ctx.strokeStyle = isEntry
-        ? 'rgba(255, 59, 92, 0.65)'
-        : isCore
-          ? 'rgba(34, 197, 94, 0.7)'
-          : 'rgba(56, 189, 248, 0.55)';
-      ctx.lineWidth = 1.25;
-      ctx.stroke();
-
-      // Selection targeting reticle
-      if (node.selected) {
-        ctx.save();
-        ctx.strokeStyle = COLORS.cyan;
-        ctx.lineWidth = 1.5;
-        ctx.setLineDash([5, 4]);
-        ctx.beginPath();
-        ctx.arc(node.x, node.y, node.radius + 7, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      // Readable node label with subtle dark backdrop
-      ctx.font = '600 12px "Segoe UI", Roboto, sans-serif';
-      ctx.textAlign = 'center';
-      const labelY = node.y + node.radius + 18;
-      const metrics = ctx.measureText(node.label);
-      const padX = 6;
-      ctx.fillStyle = 'rgba(4, 8, 20, 0.78)';
-      ctx.fillRect(
-        node.x - metrics.width / 2 - padX,
-        labelY - 11,
-        metrics.width + padX * 2,
-        15
-      );
-      ctx.fillStyle = isEntry ? '#fda4af' : COLORS.text;
-      ctx.fillText(node.label, node.x, labelY);
+      drawNetworkNode(ctx, node, elapsedTime);
     }
 
     ctx.restore();
