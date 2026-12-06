@@ -400,9 +400,15 @@ export class Game {
   }
 
   /**
-   * Return to the Level Selection Menu while preserving saved campaign progression and scores.
+   * Return to the Level Selection Menu while preserving completed campaign progression & scores.
+   * Discards incomplete in-progress level points so aborted attempts do not inflate Menu totals.
    */
   returnToMenu() {
+    const currentLevel = this.levelManager.getCurrentLevel();
+    if (currentLevel && !this.scoreManager.getLevelBreakdown(currentLevel.id).completed) {
+      this.scoreManager.resetFromLevel(currentLevel.id);
+      this.runLevelStats.delete(currentLevel.id);
+    }
     this.reset({
       toMenu: true,
       levelIndex: this.levelManager.currentIndex,
@@ -1070,7 +1076,7 @@ export class Game {
    * @param {number} [alertDuration=0.75]
    * @returns {number} Actual damage applied.
    */
-  applyThreatDamageToNode(threat, node, alertDuration = 0.75) {
+  applyThreatDamageToNode(threat, node, alertDuration = 0.75, { deferGameOver = false } = {}) {
     if (!threat || !node || !threat.isAlive() || node.isDestroyed()) {
       return 0;
     }
@@ -1112,7 +1118,7 @@ export class Game {
       }
       this.eventBus.emit('node:destroyed', { node, threat });
 
-      if (this.player.integrity <= 0 || this.network.areAllCriticalNodesDestroyed()) {
+      if (!deferGameOver && (this.player.integrity <= 0 || this.network.areAllCriticalNodesDestroyed())) {
         this.triggerGameOver(
           this.network.areAllCriticalNodesDestroyed()
             ? 'critical_nodes_destroyed'
@@ -1186,7 +1192,7 @@ export class Game {
 
     threat.coreDamageApplied = true;
     const damage = node
-      ? this.applyThreatDamageToNode(threat, node, 0.9)
+      ? this.applyThreatDamageToNode(threat, node, 0.9, { deferGameOver: true })
       : threat.attackStrength;
 
     const levelId = this.levelManager.getCurrentLevelNumber();

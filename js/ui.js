@@ -121,6 +121,7 @@ export class UI {
     this._abortController = null;
     this._feedbackTimerId = null;
     this._defaultFeedbackMessage = DEFAULT_ALLOC_FEEDBACK;
+    this._lastOverlaySignature = '';
     this.bindEvents();
   }
 
@@ -445,6 +446,37 @@ export class UI {
    */
   renderOverlay(state, scoreSummary = {}) {
     if (!this.overlayEl) return;
+
+    const breakdownKey = Array.isArray(scoreSummary.scoreBreakdown)
+      ? scoreSummary.scoreBreakdown.map((r) => `${r.levelId}:${r.score}:${r.completed ? 1 : 0}`).join(',')
+      : '';
+    const menuKey =
+      state === GAME_STATES.MENU && Array.isArray(scoreSummary.progressionSummaries)
+        ? scoreSummary.progressionSummaries
+            .map((p) => `${p.id}:${p.unlocked ? 1 : 0}:${p.completed ? 1 : 0}:${p.bestScore}`)
+            .join(',')
+        : '';
+    const stats = scoreSummary.campaignStats || {};
+    const signature = [
+      state,
+      scoreSummary.awaitingLevelIntro ? 1 : 0,
+      scoreSummary.level ?? '',
+      scoreSummary.score ?? 0,
+      scoreSummary.levelScore ?? 0,
+      scoreSummary.gameOverReason ?? '',
+      scoreSummary.unlockedMaxLevel ?? 1,
+      stats.persistentCompletedCount ?? '',
+      stats.campaignCompletions ?? '',
+      stats.bestRank ?? '',
+      stats.nodesSurvived ?? '',
+      menuKey,
+      breakdownKey,
+    ].join('|');
+
+    if (signature === this._lastOverlaySignature) {
+      return;
+    }
+    this._lastOverlaySignature = signature;
 
     // Level selection & progression hub in MENU state
     if (
@@ -1006,6 +1038,7 @@ export class UI {
    */
   destroy() {
     this.clearFeedback();
+    this._lastOverlaySignature = '';
     if (this._abortController) {
       this._abortController.abort();
       this._abortController = null;
