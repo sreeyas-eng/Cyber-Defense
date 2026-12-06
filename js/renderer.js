@@ -630,14 +630,33 @@ export function drawNetworkNode(ctx, node, elapsedTime = 0) {
   // Protection level / defense value badge on non-destroyed nodes with defense > 0
   const defenseValue = typeof node.getDefenseValue === 'function' ? node.getDefenseValue() : node.defense || 0;
   if (!isDestroyed && defenseValue > 0) {
-    const defText = `DEF ${defenseValue}`;
+    const defText = node.critical && !isCore ? `CRIT · DEF ${defenseValue}` : `DEF ${defenseValue}`;
     ctx.font = '600 10px ui-monospace, "Cascadia Code", Consolas, monospace';
     const defMetrics = ctx.measureText(defText);
     const defY = labelY + 14;
-    ctx.fillStyle = 'rgba(7, 24, 52, 0.88)';
+    ctx.fillStyle = node.critical && !isCore ? 'rgba(34, 24, 6, 0.9)' : 'rgba(7, 24, 52, 0.88)';
     ctx.fillRect(node.x - defMetrics.width / 2 - 5, defY - 9, defMetrics.width + 10, 13);
-    ctx.fillStyle = COLORS.cyan;
+    ctx.fillStyle = node.critical && !isCore ? '#fbbf24' : COLORS.cyan;
     ctx.fillText(defText, node.x, defY);
+  } else if (!isDestroyed && node.critical && !isCore) {
+    const critText = 'CRITICAL';
+    ctx.font = '700 10px ui-monospace, "Cascadia Code", Consolas, monospace';
+    const critMetrics = ctx.measureText(critText);
+    const critY = labelY + 14;
+    ctx.fillStyle = 'rgba(34, 24, 6, 0.9)';
+    ctx.fillRect(node.x - critMetrics.width / 2 - 5, critY - 9, critMetrics.width + 10, 13);
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillText(critText, node.x, critY);
+  }
+
+  // Subtle amber priority halo around critical infrastructure relays
+  if (!isDestroyed && node.critical && !isCore) {
+    ctx.save();
+    traceNodeShape(ctx, node.x, node.y, node.radius + 4, shape);
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.52)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.restore();
   }
 
   ctx.restore();
