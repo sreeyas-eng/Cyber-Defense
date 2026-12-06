@@ -126,6 +126,14 @@ export class Player {
   }
 
   /**
+   * Synchronize player total score from ScoreManager.
+   * @param {number} score
+   */
+  setScore(score) {
+    this.score = Math.max(0, Math.round(Number.isFinite(score) ? score : 0));
+  }
+
+  /**
    * Record a successfully neutralized cyber threat, awarding score and bounded resource recovery.
    * @param {number} [scoreReward=10]
    * @param {number} [resourceBonus=0]

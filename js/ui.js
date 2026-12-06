@@ -70,6 +70,7 @@ export class UI {
     this.containerEl = document.getElementById('game-container');
     this.titleEl = document.getElementById('hud-title');
     this.scoreEl = document.getElementById('hud-score');
+    this.levelScoreEl = document.getElementById('hud-level-score');
     this.defendedEl = document.getElementById('hud-defended');
     this.timerEl = document.getElementById('hud-timer');
     this.integrityEl = document.getElementById('hud-integrity');
@@ -141,6 +142,8 @@ export class UI {
   update({
     title,
     score,
+    levelScore = 0,
+    scoreBreakdown = [],
     defendedAttacks = 0,
     integrity,
     resources,
@@ -161,6 +164,9 @@ export class UI {
     }
     if (this.scoreEl) {
       this.scoreEl.textContent = String(score);
+    }
+    if (this.levelScoreEl) {
+      this.levelScoreEl.textContent = `(S${level}: ${levelScore})`;
     }
     if (this.defendedEl) {
       this.defendedEl.textContent = String(defendedAttacks);
@@ -224,7 +230,7 @@ export class UI {
       this.restartBtnEl.disabled = status === GAME_STATES.MENU;
     }
 
-    this.renderOverlay(status);
+    this.renderOverlay(status, { level, score, levelScore, scoreBreakdown });
   }
 
   /**
@@ -307,8 +313,9 @@ export class UI {
   /**
    * Render state-specific interactive overlay or hide overlay during active play.
    * @param {string} state
+   * @param {{ level?: number, score?: number, levelScore?: number, scoreBreakdown?: Array<object> }} [scoreSummary]
    */
-  renderOverlay(state) {
+  renderOverlay(state, scoreSummary = {}) {
     if (!this.overlayEl) return;
 
     const template = STATE_OVERLAY_COPY[state];
@@ -327,6 +334,62 @@ export class UI {
     const message = document.createElement('p');
     message.textContent = template.message;
 
+    card.append(heading, message);
+
+    const showBreakdown =
+      state === GAME_STATES.LEVEL_COMPLETE ||
+      state === GAME_STATES.VICTORY ||
+      state === GAME_STATES.GAME_OVER;
+
+    if (showBreakdown && Array.isArray(scoreSummary.scoreBreakdown) && scoreSummary.scoreBreakdown.length > 0) {
+      const summaryBox = document.createElement('div');
+      summaryBox.className = 'overlay-score-summary';
+
+      const activeRecord =
+        scoreSummary.scoreBreakdown.find((item) => item.levelId === scoreSummary.level) ||
+        scoreSummary.scoreBreakdown[0];
+
+      const addRow = (label, value, { isTotal = false, tone = '' } = {}) => {
+        const row = document.createElement('div');
+        row.className = isTotal ? 'score-row score-total' : 'score-row';
+        if (tone) row.dataset.tone = tone;
+
+        const nameEl = document.createElement('span');
+        nameEl.textContent = label;
+        const valEl = document.createElement('strong');
+        valEl.textContent = String(value);
+
+        row.append(nameEl, valEl);
+        summaryBox.appendChild(row);
+      };
+
+      if (activeRecord) {
+        addRow('Threats Prevented', `+${activeRecord.attackPreventedPoints}`);
+        addRow('Nodes Defended', `+${activeRecord.nodeDefensePoints}`);
+        if (activeRecord.completed) {
+          addRow('Node Health Bonus', `+${activeRecord.nodeHealthBonus}`);
+          addRow('Sector Clear Bonus', `+${activeRecord.levelCompletionBonus}`);
+          addRow('Unused Firewall Bonus', `+${activeRecord.unusedResourceBonus}`);
+        }
+        if (activeRecord.penalties > 0) {
+          addRow('Breach / Loss Penalties', `-${activeRecord.penalties}`, { tone: 'danger' });
+        }
+        addRow(`Sector ${activeRecord.levelId} Score`, activeRecord.score);
+      }
+
+      const sectorsRow = document.createElement('div');
+      sectorsRow.className = 'score-sectors';
+      for (const item of scoreSummary.scoreBreakdown) {
+        const chip = document.createElement('span');
+        chip.textContent = `S${item.levelId}: ${item.score}`;
+        sectorsRow.appendChild(chip);
+      }
+      summaryBox.appendChild(sectorsRow);
+
+      addRow('Total Score', scoreSummary.score ?? 0, { isTotal: true });
+      card.appendChild(summaryBox);
+    }
+
     const actions = document.createElement('div');
     actions.className = 'overlay-actions';
 
@@ -339,7 +402,7 @@ export class UI {
       actions.appendChild(btn);
     }
 
-    card.append(heading, message, actions);
+    card.appendChild(actions);
     this.overlayEl.replaceChildren(card);
   }
 

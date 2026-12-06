@@ -8,6 +8,7 @@ import { FIREWALL_CONFIG, FirewallManager } from './firewall.js';
 import { EnemyManager } from './enemies.js';
 import { BlockerManager } from './blockers.js';
 import { LevelManager } from './levels.js';
+import { SCORE_RULES, ScoreManager } from './scoring.js';
 import { UI } from './ui.js';
 
 export { GAME_STATES, GameStateManager } from './state.js';
@@ -68,6 +69,10 @@ export class Game {
     this.enemyManager = new EnemyManager({ eventBus: this.eventBus });
     this.blockerManager = new BlockerManager({ eventBus: this.eventBus });
     this.levelManager = new LevelManager({ eventBus: this.eventBus });
+    this.scoreManager = new ScoreManager({
+      levelCount: this.levelManager.getLevelCount(),
+      eventBus: this.eventBus,
+    });
     this.ui = new UI({ eventBus: this.eventBus });
 
     this.difficulty = this.config.defaultDifficulty;
@@ -187,11 +192,17 @@ export class Game {
   reset({ toMenu = false, levelIndex = 0 } = {}) {
     const level = this.levelManager.loadLevel(levelIndex) || this.levelManager.reset();
 
+    if (level.id <= 1) {
+      this.scoreManager.resetAll();
+    } else {
+      this.scoreManager.resetFromLevel(level.id);
+    }
+
     this.player = new Player({
       startingResources: level.startingResources,
       maxResources: level.maxResources ?? level.startingResources,
       maxIntegrity: level.coreIntegrity ?? 100,
-      initialScore: this.config.initialScore,
+      initialScore: this.scoreManager.getTotalScore(),
     });
 
     this.network.loadTopology(level.topology);
@@ -284,6 +295,22 @@ export class Game {
     if (!this.stateManager.is(GAME_STATES.PLAYING)) {
       return false;
     }
+
+    const level = this.levelManager.getCurrentLevel();
+    const completionBonus = this.scoreManager.awardLevelCompletion(level.id, {
+      nodes: this.network.nodes,
+      unusedResources: this.player.resources,
+    });
+    this.player.setScore(this.scoreManager.getTotalScore());
+
+    if (completionBonus > 0) {
+      this.showFeedback(
+        `Sector ${level.id} secured! +${completionBonus} pts (Clear + Node Health + Unused Units)`,
+        'cyan',
+        2.4
+      );
+    }
+
     if (this.levelManager.hasNextLevel()) {
       return this.setState(GAME_STATES.LEVEL_COMPLETE, {
         completedLevel: this.levelManager.getCurrentLevelNumber(),
@@ -318,6 +345,7 @@ export class Game {
     this.firewallManager.reset();
     this.enemyManager.loadWaves(next.waves, next.threatConfig);
     this.blockerManager.loadForLevel(next.blockerConfig, this.network);
+    this.player.setScore(this.scoreManager.getTotalScore());
 
     return this.setState(GAME_STATES.PLAYING, { level: next.id });
   }
@@ -734,7 +762,10 @@ export class Game {
     }
 
     threat.markNodeDamaged(node.id);
-    const { damage, mitigated } = this.firewallManager.resolveNodeDamage(node, threat.attackStrength);
+    const { damage, blockedDamage, mitigated } = this.firewallManager.resolveNodeDamage(
+      node,
+      threat.attackStrength
+    );
     if (mitigated) {
       node.triggerShieldHit(0.45);
     }
@@ -743,7 +774,9 @@ export class Game {
     node.triggerDamageFeedback(damage, 0.65);
     node.setUnderAttack(true, alertDuration);
 
+    const levelId = this.levelManager.getCurrentLevelNumber();
     if (node.isDestroyed()) {
+      this.scoreManager.applyNodeDestroyedPenalty(levelId, node);
       const lostFirewall = this.firewallManager.removeForNode(node.id);
       if (lostFirewall) {
         this.player.releaseLostAllocation(lostFirewall.investedUnits);
@@ -752,8 +785,19 @@ export class Game {
         this.commitNodeSelection(null);
       }
       this.eventBus.emit('node:destroyed', { node, threat });
+    } else if (node.type !== 'core') {
+      if (mitigated && blockedDamage > 0) {
+        this.scoreManager.awardNodeDefense(levelId, threat, node, blockedDamage);
+      } else if (!mitigated) {
+        this.scoreManager.applyFailedDefensePenalty(levelId, {
+          key: `unmitigatedHit:${threat.id}:${node.id}`,
+          amount: SCORE_RULES.unmitigatedHitPenalty,
+          reason: 'unmitigated_hit',
+        });
+      }
     }
 
+    this.player.setScore(this.scoreManager.getTotalScore());
     return damage;
   }
 
@@ -805,7 +849,15 @@ export class Game {
       ? this.applyThreatDamageToNode(threat, node, 0.9)
       : threat.attackStrength;
 
+    const levelId = this.levelManager.getCurrentLevelNumber();
+    this.scoreManager.applyFailedDefensePenalty(levelId, {
+      key: `coreBreach:${threat.id}`,
+      amount: SCORE_RULES.coreBreachPenalty,
+      reason: 'core_breach',
+    });
+
     this.player.takeDamage(damage);
+    this.player.setScore(this.scoreManager.getTotalScore());
     threat.deactivate('core');
     this.syncUI();
 
@@ -821,8 +873,13 @@ export class Game {
   handleThreatNeutralized(threat) {
     if (!this.stateManager.is(GAME_STATES.PLAYING) || !threat) return;
 
-    this.player.recordDefendedAttack(threat.reward, 5);
-    this.syncUI();
+    const levelId = this.levelManager.getCurrentLevelNumber();
+    const awarded = this.scoreManager.awardAttackPrevented(levelId, threat);
+    if (awarded > 0) {
+      this.player.recordDefendedAttack(0, 5);
+      this.player.setScore(this.scoreManager.getTotalScore());
+      this.syncUI();
+    }
   }
 
   /**
@@ -837,7 +894,9 @@ export class Game {
 
     this.ui.update({
       title: this.config.title,
-      score: this.player.score,
+      score: this.scoreManager.getTotalScore(),
+      levelScore: this.scoreManager.getLevelScore(level.id),
+      scoreBreakdown: this.scoreManager.getAllLevelBreakdowns(),
       defendedAttacks: this.player.defendedAttacks,
       integrity: this.player.integrity,
       resources: this.player.resources,
