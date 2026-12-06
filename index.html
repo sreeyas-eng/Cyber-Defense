@@ -8,24 +8,89 @@
 </head>
 <body>
   <div id="game-container">
+    <!-- Top Header & Telemetry Bar -->
     <header id="game-hud" aria-label="Game Status">
-      <div class="hud-brand" id="hud-title">CYBER DEFENSE</div>
+      <div class="hud-title-group">
+        <span class="hud-pulse" aria-hidden="true"></span>
+        <h1 class="hud-brand" id="hud-title">CYBER DEFENSE</h1>
+      </div>
+
       <div class="hud-stats">
-        <span class="hud-item">Score: <strong id="hud-score">0</strong></span>
-        <span class="hud-item">Integrity: <strong id="hud-integrity">100%</strong></span>
-        <span class="hud-item">Firewall Units: <strong id="hud-resources">0</strong></span>
-        <span class="hud-item">Sector: <strong id="hud-level">1</strong></span>
-        <span class="hud-item">Difficulty: <strong id="hud-difficulty">Normal</strong></span>
-        <span class="hud-item">Status: <strong id="hud-status">Standby</strong></span>
+        <div class="hud-metric">
+          <span class="metric-label">Firewall Units</span>
+          <div class="metric-value-row">
+            <strong id="hud-resources">100</strong>
+            <div class="resource-meter" aria-hidden="true">
+              <div class="resource-meter-fill" id="hud-resources-bar"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="hud-metric">
+          <span class="metric-label">Score</span>
+          <strong id="hud-score">0</strong>
+        </div>
+
+        <div class="hud-metric">
+          <span class="metric-label">Timer</span>
+          <strong id="hud-timer">00:00</strong>
+        </div>
+
+        <div class="hud-metric">
+          <span class="metric-label">Level</span>
+          <strong id="hud-level">1 / 3</strong>
+        </div>
+
+        <div class="hud-metric">
+          <span class="metric-label">Integrity</span>
+          <strong id="hud-integrity">100%</strong>
+        </div>
+
+        <div class="hud-metric">
+          <span class="metric-label">Network Status</span>
+          <span class="status-badge" id="hud-network-status" data-tone="muted">STANDBY</span>
+        </div>
+
+        <div class="hud-metric hud-metric-state">
+          <span class="metric-label">Mode</span>
+          <strong id="hud-status">MENU</strong>
+        </div>
       </div>
     </header>
 
-    <main class="canvas-wrapper">
+    <!-- Central Game Canvas Area -->
+    <main class="canvas-wrapper" aria-label="Tactical Network Map">
       <canvas id="game-canvas" width="1280" height="720">
         Your browser does not support the HTML5 Canvas element.
       </canvas>
       <div id="ui-overlay" aria-live="polite"></div>
     </main>
+
+    <!-- Bottom Control Panel & Tactical Instructions -->
+    <footer id="control-panel" aria-label="Game Controls and Instructions">
+      <section class="instructions-panel" aria-label="Instructions">
+        <span class="panel-label">OPERATIONS BRIEF</span>
+        <p class="instructions-text">
+          Select active network nodes to inspect status and allocate firewall defenses.
+          Protect relays and the Core Vault from red cyberattack vectors.
+          <span class="shortcut-hints">Shortcuts: <kbd>P</kbd> / <kbd>Esc</kbd> Pause · <kbd>R</kbd> Restart</span>
+        </p>
+      </section>
+
+      <div class="control-meta">
+        <span class="selected-node-chip" id="hud-selected-node">No Node Selected</span>
+        <span class="difficulty-chip">Difficulty: <strong id="hud-difficulty">Normal</strong></span>
+      </div>
+
+      <div class="control-actions">
+        <button type="button" class="btn btn-control" id="btn-pause" data-action="ui:pauseToggle" disabled>
+          Pause
+        </button>
+        <button type="button" class="btn btn-secondary btn-control" id="btn-restart" data-action="ui:reset" disabled>
+          Restart
+        </button>
+      </div>
+    </footer>
   </div>
 
   <script type="module" src="js/main.js"></script>

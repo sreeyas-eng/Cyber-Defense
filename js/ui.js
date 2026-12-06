@@ -42,7 +42,19 @@ const STATE_OVERLAY_COPY = Object.freeze({
 });
 
 /**
- * Connects game state to DOM HUD and overlay elements via centralized EventBus actions.
+ * Format elapsed seconds into MM:SS display string.
+ * @param {number} totalSeconds
+ * @returns {string}
+ */
+export function formatTime(totalSeconds) {
+  const safeSeconds = Math.max(0, Math.floor(totalSeconds));
+  const minutes = Math.floor(safeSeconds / 60);
+  const seconds = safeSeconds % 60;
+  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+}
+
+/**
+ * Connects game state to DOM HUD, bottom control panel, and overlay elements via EventBus.
  */
 export class UI {
   /**
@@ -52,13 +64,20 @@ export class UI {
   constructor({ eventBus = null } = {}) {
     this.eventBus = eventBus;
 
+    this.containerEl = document.getElementById('game-container');
     this.titleEl = document.getElementById('hud-title');
     this.scoreEl = document.getElementById('hud-score');
+    this.timerEl = document.getElementById('hud-timer');
     this.integrityEl = document.getElementById('hud-integrity');
     this.resourcesEl = document.getElementById('hud-resources');
+    this.resourcesBarEl = document.getElementById('hud-resources-bar');
     this.levelEl = document.getElementById('hud-level');
     this.difficultyEl = document.getElementById('hud-difficulty');
+    this.networkStatusEl = document.getElementById('hud-network-status');
     this.statusEl = document.getElementById('hud-status');
+    this.selectedNodeEl = document.getElementById('hud-selected-node');
+    this.pauseBtnEl = document.getElementById('btn-pause');
+    this.restartBtnEl = document.getElementById('btn-restart');
     this.overlayEl = document.getElementById('ui-overlay');
 
     this._abortController = null;
@@ -66,18 +85,19 @@ export class UI {
   }
 
   /**
-   * Delegate overlay button clicks to the centralized EventBus.
+   * Delegate clicks on any [data-action] button in the HUD, controls, or overlay to EventBus.
    */
   bindEvents() {
     this.destroy();
-    if (!this.overlayEl) return;
+    const root = this.containerEl || this.overlayEl;
+    if (!root) return;
 
     this._abortController = new AbortController();
-    this.overlayEl.addEventListener(
+    root.addEventListener(
       'click',
       (event) => {
         const button = event.target instanceof Element ? event.target.closest('[data-action]') : null;
-        if (!button || !this.eventBus) return;
+        if (!button || button.disabled || !this.eventBus) return;
         const action = button.getAttribute('data-action');
         if (action) {
           this.eventBus.emit(action);
@@ -88,30 +108,82 @@ export class UI {
   }
 
   /**
-   * Sync HUD readouts and state overlay with the latest game state.
-   * @param {{ title?: string, score: number, integrity: number, resources: number, level: number, levelName?: string, difficulty: string, status: string }} state
+   * Update only the timer display without rebuilding overlays.
+   * @param {number} seconds
    */
-  update({ title, score, integrity, resources, level, levelName, difficulty, status }) {
+  updateTimer(seconds) {
+    if (this.timerEl) {
+      this.timerEl.textContent = formatTime(seconds);
+    }
+  }
+
+  /**
+   * Sync HUD readouts, control panel buttons, and state overlay with game state.
+   * @param {object} state
+   */
+  update({
+    title,
+    score,
+    integrity,
+    resources,
+    maxResources = 100,
+    timerSeconds = 0,
+    level,
+    totalLevels = 3,
+    levelName,
+    difficulty,
+    networkStatus,
+    selectedNode = null,
+    status,
+  }) {
     if (this.titleEl && title) {
       this.titleEl.textContent = title.toUpperCase();
     }
     if (this.scoreEl) {
       this.scoreEl.textContent = String(score);
     }
+    this.updateTimer(timerSeconds);
+
     if (this.integrityEl) {
       this.integrityEl.textContent = `${integrity}%`;
     }
     if (this.resourcesEl) {
       this.resourcesEl.textContent = String(resources);
     }
+    if (this.resourcesBarEl) {
+      const pct = maxResources > 0 ? Math.max(0, Math.min(100, (resources / maxResources) * 100)) : 0;
+      this.resourcesBarEl.style.width = `${pct.toFixed(0)}%`;
+    }
     if (this.levelEl) {
-      this.levelEl.textContent = levelName ? `${level} (${levelName})` : String(level);
+      this.levelEl.textContent = levelName
+        ? `${level}/${totalLevels} · ${levelName}`
+        : `${level}/${totalLevels}`;
     }
     if (this.difficultyEl && difficulty) {
       this.difficultyEl.textContent = difficulty.charAt(0).toUpperCase() + difficulty.slice(1);
     }
+    if (this.networkStatusEl && networkStatus) {
+      this.networkStatusEl.textContent = networkStatus.label;
+      this.networkStatusEl.dataset.tone = networkStatus.tone || 'muted';
+    }
     if (this.statusEl) {
       this.statusEl.textContent = status;
+    }
+    if (this.selectedNodeEl) {
+      this.selectedNodeEl.textContent = selectedNode
+        ? `Node: ${selectedNode.label} (${selectedNode.health}/${selectedNode.maxHealth})`
+        : 'No Node Selected';
+    }
+
+    if (this.pauseBtnEl) {
+      const isPaused = status === GAME_STATES.PAUSED;
+      const canTogglePause = status === GAME_STATES.PLAYING || isPaused;
+      this.pauseBtnEl.textContent = isPaused ? 'Resume' : 'Pause';
+      this.pauseBtnEl.disabled = !canTogglePause;
+    }
+
+    if (this.restartBtnEl) {
+      this.restartBtnEl.disabled = status === GAME_STATES.MENU;
     }
 
     this.renderOverlay(status);

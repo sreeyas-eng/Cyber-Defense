@@ -3,7 +3,7 @@ import { createBackgroundLayer, drawBackgroundGrid } from './renderer.js';
 import { EventBus, InputEventManager } from './events.js';
 import { GAME_STATES, GameStateManager } from './state.js';
 import { Player } from './player.js';
-import { Network } from './network.js';
+import { Network, NODE_STATES } from './network.js';
 import { FirewallManager } from './firewall.js';
 import { EnemyManager } from './enemies.js';
 import { LevelManager } from './levels.js';
@@ -75,6 +75,8 @@ export class Game {
     this.lastTimestamp = null;
     this.deltaTime = 0;
     this.elapsedTime = 0;
+    this.playTime = 0;
+    this._lastTimerSecond = -1;
     this.frameCount = 0;
 
     this._boundLoop = this.loop.bind(this);
@@ -112,9 +114,12 @@ export class Game {
       this.eventBus.on('level:loaded', () => this.syncUI()),
       this.eventBus.on('ui:start', () => this.startGame()),
       this.eventBus.on('ui:resume', () => this.resumeGame()),
+      this.eventBus.on('ui:pauseToggle', () => this.togglePause()),
       this.eventBus.on('ui:nextLevel', () => this.advanceLevel()),
       this.eventBus.on('ui:reset', () => this.reset({ toMenu: false })),
       this.eventBus.on('ui:menu', () => this.reset({ toMenu: true })),
+      this.eventBus.on('node:selected', () => this.syncUI()),
+      this.eventBus.on('node:cleared', () => this.syncUI()),
       this.eventBus.on('input:pauseToggle', () => this.togglePause()),
       this.eventBus.on('input:reset', () => {
         if (!this.stateManager.is(GAME_STATES.MENU)) {
@@ -175,6 +180,8 @@ export class Game {
     this.difficulty = this.config.defaultDifficulty;
     this.deltaTime = 0;
     this.elapsedTime = 0;
+    this.playTime = 0;
+    this._lastTimerSecond = 0;
     this.frameCount = 0;
     this.lastTimestamp = null;
 
@@ -368,7 +375,45 @@ export class Game {
   }
 
   /**
-   * Synchronize HUD and overlay UI with current game state.
+   * Compute network operational status summary for the HUD indicator.
+   * @returns {{ label: string, tone: string }}
+   */
+  getNetworkStatus() {
+    const state = this.getState();
+    if (state === GAME_STATES.GAME_OVER) {
+      return { label: 'CORE BREACH', tone: 'danger' };
+    }
+
+    const hasUnderAttack = this.network.nodes.some(
+      (node) => node.getState() === NODE_STATES.UNDER_ATTACK
+    );
+    if (hasUnderAttack) {
+      return { label: 'UNDER ATTACK', tone: 'danger' };
+    }
+
+    const hasDegraded =
+      this.player.integrity < this.player.maxIntegrity ||
+      this.network.nodes.some((node) => {
+        const nodeState = node.getState();
+        return nodeState === NODE_STATES.DAMAGED || nodeState === NODE_STATES.DESTROYED;
+      });
+    if (hasDegraded) {
+      return { label: 'DEGRADED', tone: 'amber' };
+    }
+
+    if (state === GAME_STATES.PLAYING) {
+      return { label: 'ONLINE', tone: 'cyan' };
+    }
+
+    if (state === GAME_STATES.VICTORY || state === GAME_STATES.LEVEL_COMPLETE) {
+      return { label: 'SECURED', tone: 'cyan' };
+    }
+
+    return { label: 'STANDBY', tone: 'muted' };
+  }
+
+  /**
+   * Synchronize HUD, control panel, and overlay UI with current game state.
    */
   syncUI() {
     const level = this.levelManager.getCurrentLevel();
@@ -377,9 +422,14 @@ export class Game {
       score: this.player.score,
       integrity: this.player.integrity,
       resources: this.player.resources,
+      maxResources: level.startingResources,
+      timerSeconds: this.playTime,
       level: level.id,
+      totalLevels: this.levelManager.getLevelCount(),
       levelName: level.name,
       difficulty: this.difficulty,
+      networkStatus: this.getNetworkStatus(),
+      selectedNode: this.network.getSelectedNode(),
       status: this.getState(),
     });
   }
@@ -459,6 +509,13 @@ export class Game {
 
     if (!this.stateManager.is(GAME_STATES.PLAYING)) {
       return;
+    }
+
+    this.playTime += deltaTime;
+    const wholeSecond = Math.floor(this.playTime);
+    if (wholeSecond !== this._lastTimerSecond) {
+      this._lastTimerSecond = wholeSecond;
+      this.ui.updateTimer(wholeSecond);
     }
 
     this.network.update(deltaTime);
