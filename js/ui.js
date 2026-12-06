@@ -79,6 +79,7 @@ export class UI {
     this.statusEl = document.getElementById('hud-status');
     this.selectedNodeEl = document.getElementById('hud-selected-node');
     this.deployBtnEl = document.getElementById('btn-deploy-firewall');
+    this.removeBtnEl = document.getElementById('btn-remove-firewall');
     this.pauseBtnEl = document.getElementById('btn-pause');
     this.restartBtnEl = document.getElementById('btn-restart');
     this.overlayEl = document.getElementById('ui-overlay');
@@ -158,11 +159,12 @@ export class UI {
       this.integrityEl.textContent = `${integrity}%`;
     }
     if (this.resourcesEl) {
-      this.resourcesEl.textContent = String(resources);
+      this.resourcesEl.textContent = `${resources} / ${maxResources}`;
     }
     if (this.resourcesBarEl) {
       const pct = maxResources > 0 ? Math.max(0, Math.min(100, (resources / maxResources) * 100)) : 0;
       this.resourcesBarEl.style.width = `${pct.toFixed(0)}%`;
+      this.resourcesBarEl.dataset.low = resources < FIREWALL_CONFIG.deployCost ? 'true' : 'false';
     }
     if (this.levelEl) {
       this.levelEl.textContent = levelName
@@ -180,7 +182,9 @@ export class UI {
       this.statusEl.textContent = status;
     }
     if (this.selectedNodeEl) {
-      const fwTag = selectedFirewall ? ` · FW Lv.${selectedFirewall.level}` : '';
+      const fwTag = selectedFirewall
+        ? ` · FW Lv.${selectedFirewall.level} (-${selectedFirewall.strength}% DMG, ${selectedFirewall.dps} DPS)`
+        : '';
       this._lastSelectedLabel = selectedNode
         ? `Node: ${selectedNode.label} (${selectedNode.health}/${selectedNode.maxHealth}${fwTag})`
         : 'No Node Selected';
@@ -201,6 +205,14 @@ export class UI {
       } else {
         this.deployBtnEl.textContent = `Deploy Firewall (${FIREWALL_CONFIG.deployCost})`;
       }
+    }
+
+    if (this.removeBtnEl) {
+      const isPlaying = status === GAME_STATES.PLAYING;
+      this.removeBtnEl.disabled = !isPlaying;
+      this.removeBtnEl.textContent = selectedFirewall
+        ? `Remove FW (+${selectedFirewall.getRefundAmount()})`
+        : 'Remove FW';
     }
 
     if (this.pauseBtnEl) {

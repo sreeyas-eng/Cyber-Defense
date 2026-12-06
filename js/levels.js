@@ -84,6 +84,7 @@ export const LEVELS = Object.freeze([
     name: 'Perimeter Gateway',
     description: 'Defend the outer gateway against initial intrusion probes.',
     startingResources: 100,
+    maxResources: 125,
     coreIntegrity: 100,
     difficultyMultiplier: 1.0,
     threatConfig: {
@@ -120,6 +121,7 @@ export const LEVELS = Object.freeze([
     name: 'Core Routing Matrix',
     description: 'Protect dual-ingress backbone relays from coordinated packet floods.',
     startingResources: 140,
+    maxResources: 180,
     coreIntegrity: 100,
     difficultyMultiplier: 1.25,
     threatConfig: {
@@ -161,6 +163,7 @@ export const LEVELS = Object.freeze([
     name: 'Sovereign Data Vault',
     description: 'Contain high-severity ransomware and worm swarms targeting the root vault.',
     startingResources: 180,
+    maxResources: 240,
     coreIntegrity: 100,
     difficultyMultiplier: 1.5,
     threatConfig: {

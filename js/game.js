@@ -117,6 +117,7 @@ export class Game {
       this.eventBus.on('ui:resume', () => this.resumeGame()),
       this.eventBus.on('ui:pauseToggle', () => this.togglePause()),
       this.eventBus.on('ui:deployFirewall', () => this.allocateFirewallToSelectedNode()),
+      this.eventBus.on('ui:removeFirewall', () => this.removeFirewallFromSelectedNode()),
       this.eventBus.on('ui:nextLevel', () => this.advanceLevel()),
       this.eventBus.on('ui:reset', () => this.reset({ toMenu: false })),
       this.eventBus.on('ui:menu', () => this.reset({ toMenu: true })),
@@ -137,6 +138,7 @@ export class Game {
       this.eventBus.on('input:selectNodeIndex', ({ index }) => this.selectNodeByIndex(index)),
       this.eventBus.on('input:deselectNode', () => this.deselectCurrentNode()),
       this.eventBus.on('input:deployFirewall', () => this.allocateFirewallToSelectedNode()),
+      this.eventBus.on('input:removeFirewall', () => this.removeFirewallFromSelectedNode()),
       this.eventBus.on('threat:neutralized', ({ threat }) => this.handleThreatNeutralized(threat)),
       this.eventBus.on('threat:reachedNode', ({ threat, node }) =>
         this.handleThreatAttackNode(threat, node)
@@ -183,6 +185,7 @@ export class Game {
 
     this.player = new Player({
       startingResources: level.startingResources,
+      maxResources: level.maxResources ?? level.startingResources,
       maxIntegrity: level.coreIntegrity ?? 100,
       initialScore: this.config.initialScore,
     });
@@ -300,10 +303,11 @@ export class Game {
       return this.setState(GAME_STATES.VICTORY);
     }
 
-    this.player.startingResources = next.startingResources;
-    this.player.resources = next.startingResources;
-    this.player.maxIntegrity = next.coreIntegrity ?? 100;
-    this.player.integrity = this.player.maxIntegrity;
+    this.player.configureForLevel({
+      startingResources: next.startingResources,
+      maxResources: next.maxResources ?? next.startingResources,
+      maxIntegrity: next.coreIntegrity ?? 100,
+    });
 
     this.network.loadTopology(next.topology);
     this.firewallManager.reset();
@@ -499,9 +503,9 @@ export class Game {
 
       existing.upgrade();
       this.showFeedback(
-        `Firewall upgraded to Lv.${existing.level} on ${selectedNode.label}`,
+        `Firewall upgraded to Lv.${existing.level} on ${selectedNode.label} (-${existing.strength}% DMG, ${existing.dps} DPS)`,
         'cyan',
-        1.4
+        1.5
       );
       this.eventBus.emit('firewall:upgraded', { firewall: existing, node: selectedNode });
       this.syncUI();
@@ -521,8 +525,52 @@ export class Game {
     if (!firewall) return false;
 
     selectedNode.attachFirewall(firewall.id);
-    this.showFeedback(`Firewall deployed on ${selectedNode.label}`, 'cyan', 1.4);
+    this.showFeedback(
+      `Firewall Lv.${firewall.level} deployed on ${selectedNode.label} (-${firewall.strength}% DMG, ${firewall.dps} DPS)`,
+      'cyan',
+      1.5
+    );
     this.eventBus.emit('firewall:deployed', { firewall, node: selectedNode });
+    this.syncUI();
+    return true;
+  }
+
+  /**
+   * Remove an allocated firewall from the selected node and refund its units.
+   * @returns {boolean}
+   */
+  removeFirewallFromSelectedNode() {
+    if (!this.canInteractWithBoard()) return false;
+
+    const selectedNode = this.network.getSelectedNode();
+    if (!selectedNode) {
+      this.showFeedback('Select a protected node to remove its firewall', 'danger', 1.6);
+      return false;
+    }
+
+    const existing = this.firewallManager.getByNodeId(selectedNode.id);
+    if (!existing) {
+      this.showFeedback(`No firewall allocated on "${selectedNode.label}"`, 'danger', 1.5, selectedNode);
+      return false;
+    }
+
+    const removed = this.firewallManager.removeForNode(selectedNode.id);
+    if (!removed) return false;
+
+    selectedNode.detachFirewall();
+    const refund = removed.getRefundAmount();
+    const restored = this.player.refundResources(refund, removed.investedUnits);
+
+    this.showFeedback(
+      `Removed firewall from ${selectedNode.label} (+${restored} units)`,
+      'cyan',
+      1.5
+    );
+    this.eventBus.emit('firewall:removed', {
+      firewall: removed,
+      node: selectedNode,
+      refundedUnits: restored,
+    });
     this.syncUI();
     return true;
   }
@@ -610,7 +658,10 @@ export class Game {
     node.setUnderAttack(true, alertDuration);
 
     if (node.isDestroyed()) {
-      this.firewallManager.removeForNode(node.id);
+      const lostFirewall = this.firewallManager.removeForNode(node.id);
+      if (lostFirewall) {
+        this.player.releaseLostAllocation(lostFirewall.investedUnits);
+      }
       if (this.player.getSelectedNodeId() === node.id) {
         this.commitNodeSelection(null);
       }
@@ -683,7 +734,7 @@ export class Game {
       defendedAttacks: this.player.defendedAttacks,
       integrity: this.player.integrity,
       resources: this.player.resources,
-      maxResources: level.startingResources,
+      maxResources: this.player.maxResources,
       timerSeconds: this.playTime,
       level: level.id,
       totalLevels: this.levelManager.getLevelCount(),

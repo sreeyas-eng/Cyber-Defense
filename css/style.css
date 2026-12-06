@@ -150,7 +150,12 @@ body {
   height: 100%;
   background: linear-gradient(90deg, var(--accent-blue) 0%, var(--accent-cyan) 100%);
   box-shadow: 0 0 8px rgba(0, 229, 255, 0.5);
-  transition: width 0.2s ease;
+  transition: width 0.2s ease, background 0.2s ease;
+}
+
+.resource-meter-fill[data-low="true"] {
+  background: linear-gradient(90deg, #b91c1c 0%, var(--accent-danger) 100%);
+  box-shadow: 0 0 8px rgba(255, 59, 92, 0.55);
 }
 
 .status-badge {
@@ -332,7 +337,8 @@ kbd {
 .control-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 /* Shared Cyber Buttons */
@@ -393,6 +399,11 @@ kbd {
   padding: 8px 16px;
   border-color: var(--accent-blue-bright);
   background: linear-gradient(180deg, rgba(37, 99, 235, 0.36) 0%, rgba(0, 229, 255, 0.24) 100%);
+}
+
+.btn-remove {
+  min-width: 132px;
+  padding: 8px 14px;
 }
 
 /* Responsive Breakpoints */

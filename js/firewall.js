@@ -4,6 +4,7 @@ import { drawGlowEffect, drawPolygonPath } from './renderer.js';
 export const FIREWALL_CONFIG = Object.freeze({
   deployCost: 25,
   upgradeCost: 30,
+  refundRate: 1.0,
   maxLevel: 3,
   baseRange: 64,
   rangePerLevel: 14,
@@ -31,6 +32,8 @@ export class Firewall {
     this.id = id || createId('fw');
     this.nodeId = nodeId;
     this.level = Math.max(1, Math.min(FIREWALL_CONFIG.maxLevel, level));
+    this.investedUnits =
+      FIREWALL_CONFIG.deployCost + (this.level - 1) * FIREWALL_CONFIG.upgradeCost;
     this.activeBeam = null;
     this.syncStats();
   }
@@ -62,8 +65,17 @@ export class Firewall {
       return false;
     }
     this.level += 1;
+    this.investedUnits += FIREWALL_CONFIG.upgradeCost;
     this.syncStats();
     return true;
+  }
+
+  /**
+   * Compute firewall resource units reclaimed when this firewall is removed.
+   * @returns {number}
+   */
+  getRefundAmount() {
+    return Math.max(0, Math.round(this.investedUnits * FIREWALL_CONFIG.refundRate));
   }
 
   /**
@@ -137,15 +149,25 @@ export class FirewallManager {
   }
 
   /**
-   * Remove firewall assigned to a node (e.g., if the node is destroyed).
+   * Remove firewall assigned to a node and return it for resource accounting.
    * @param {string} nodeId
+   * @returns {Firewall | null}
    */
   removeForNode(nodeId) {
     const firewall = this.firewallByNodeId.get(nodeId);
-    if (!firewall) return;
+    if (!firewall) return null;
 
     this.firewallByNodeId.delete(nodeId);
     this.firewalls = this.firewalls.filter((item) => item.id !== firewall.id);
+    return firewall;
+  }
+
+  /**
+   * Sum all firewall resource units currently invested across active firewalls.
+   * @returns {number}
+   */
+  getTotalAllocatedUnits() {
+    return this.firewalls.reduce((sum, fw) => sum + fw.investedUnits, 0);
   }
 
   /**
