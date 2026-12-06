@@ -1,4 +1,5 @@
 import { COLORS, createId } from './utils.js';
+import { drawGlowEffect } from './renderer.js';
 
 export const THREAT_TYPES = Object.freeze({
   MALWARE: 'malware',
@@ -200,10 +201,44 @@ export class EnemyManager {
   }
 
   /**
-   * Render all active cyber threats.
-   * @param {CanvasRenderingContext2D} _ctx
+   * Render all active cyber threats with red cyberattack indicators.
+   * @param {CanvasRenderingContext2D} ctx
+   * @param {number} [elapsedTime=0]
    */
-  render(_ctx) {
-    // Placeholder for future cyber threat rendering.
+  render(ctx, elapsedTime = 0) {
+    if (!ctx || this.enemies.length === 0) return;
+
+    const pulse = 0.5 + 0.5 * Math.sin(elapsedTime * 5);
+    ctx.save();
+
+    for (const threat of this.enemies) {
+      if (!threat.isAlive()) continue;
+
+      drawGlowEffect(
+        ctx,
+        threat.x,
+        threat.y,
+        1,
+        threat.radius * 2.4,
+        'rgba(255, 59, 92, 0.45)',
+        'rgba(255, 59, 92, 0)'
+      );
+
+      // Diamond threat silhouette
+      const r = threat.radius;
+      ctx.beginPath();
+      ctx.moveTo(threat.x, threat.y - r);
+      ctx.lineTo(threat.x + r, threat.y);
+      ctx.lineTo(threat.x, threat.y + r);
+      ctx.lineTo(threat.x - r, threat.y);
+      ctx.closePath();
+      ctx.fillStyle = threat.color || COLORS.danger;
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = `rgba(255, 210, 218, ${(0.55 + pulse * 0.4).toFixed(2)})`;
+      ctx.stroke();
+    }
+
+    ctx.restore();
   }
 }

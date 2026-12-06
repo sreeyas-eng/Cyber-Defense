@@ -18,6 +18,7 @@ Cyber Defense/
 ├── js/
 │   ├── main.js         # Application bootstrap & centralized initGame()
 │   ├── game.js         # Core Game loop and subsystem coordinator
+│   ├── renderer.js     # Reusable Canvas grid, circuit, glow, and HUD drawings
 │   ├── state.js        # Centralized GameStateManager & GAME_STATES
 │   ├── events.js       # Decoupled EventBus & centralized InputEventManager
 │   ├── player.js       # Firewall resource budget, score, and integrity state

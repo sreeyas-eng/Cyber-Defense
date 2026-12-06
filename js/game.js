@@ -1,4 +1,5 @@
 import { COLORS } from './utils.js';
+import { createBackgroundLayer, drawBackgroundGrid } from './renderer.js';
 import { EventBus, InputEventManager } from './events.js';
 import { GAME_STATES, GameStateManager } from './state.js';
 import { Player } from './player.js';
@@ -39,6 +40,7 @@ export class Game {
 
     this.canvas = canvas;
     this.ctx = null;
+    this.backgroundLayer = null;
 
     this.config = {
       ...GAME_CONFIG,
@@ -91,6 +93,7 @@ export class Game {
       throw new Error('Failed to acquire 2D rendering context for #game-canvas.');
     }
     this.ctx = ctx;
+    this.backgroundLayer = createBackgroundLayer(this.canvas.width, this.canvas.height);
   }
 
   /**
@@ -427,7 +430,7 @@ export class Game {
   }
 
   /**
-   * Render background, subsystems, and status overlay onto the Canvas.
+   * Render cached cyber background, network topology, subsystems, and status overlay.
    */
   render() {
     const { ctx, canvas } = this;
@@ -435,43 +438,28 @@ export class Game {
 
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-    ctx.fillStyle = COLORS.background;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    if (this.backgroundLayer) {
+      ctx.drawImage(this.backgroundLayer, 0, 0);
+    } else {
+      ctx.fillStyle = COLORS.background;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      this.drawGrid();
+    }
 
-    this.drawGrid();
-    this.network.render(ctx);
-    this.firewallManager.render(ctx);
-    this.enemyManager.render(ctx);
+    this.network.render(ctx, this.elapsedTime);
+    this.firewallManager.render(ctx, this.elapsedTime);
+    this.enemyManager.render(ctx, this.elapsedTime);
 
     this.renderStatusBanner(ctx);
   }
 
   /**
-   * Render subtle tactical background grid lines.
+   * Render subtle tactical background grid lines using reusable renderer helper.
    */
   drawGrid() {
     const { ctx, canvas } = this;
-    const step = 40;
-
-    ctx.save();
-    ctx.strokeStyle = COLORS.grid;
-    ctx.lineWidth = 1;
-
-    for (let x = 0; x <= canvas.width; x += step) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, canvas.height);
-      ctx.stroke();
-    }
-
-    for (let y = 0; y <= canvas.height; y += step) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(canvas.width, y);
-      ctx.stroke();
-    }
-
-    ctx.restore();
+    if (!ctx) return;
+    drawBackgroundGrid(ctx, canvas.width, canvas.height);
   }
 
   /**
@@ -485,15 +473,16 @@ export class Game {
 
     ctx.save();
     ctx.fillStyle = COLORS.muted;
-    ctx.font = '600 14px "Segoe UI", Roboto, sans-serif';
+    ctx.font = '600 13px ui-monospace, "Cascadia Code", Consolas, monospace';
+    ctx.textAlign = 'left';
     ctx.fillText(
       `${this.config.title.toUpperCase()} // SECTOR ${level.id}: ${level.name.toUpperCase()} // ${state}`,
-      36,
-      34
+      44,
+      38
     );
 
     ctx.beginPath();
-    ctx.arc(22, 29, 4, 0, Math.PI * 2);
+    ctx.arc(32, 34, 4, 0, Math.PI * 2);
     ctx.fillStyle = `rgba(0, 229, 255, ${(0.35 + pulse * 0.65).toFixed(2)})`;
     ctx.fill();
     ctx.restore();

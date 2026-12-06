@@ -1,13 +1,21 @@
-export const COLORS = {
-  background: '#050811',
-  grid: 'rgba(28, 51, 84, 0.35)',
+export const COLORS = Object.freeze({
+  background: '#040814',
+  backgroundDeep: '#02050d',
+  backgroundMid: '#08152e',
+  grid: 'rgba(30, 64, 118, 0.28)',
+  gridMajor: 'rgba(56, 189, 248, 0.16)',
+  circuit: 'rgba(14, 165, 233, 0.18)',
+  circuitBright: 'rgba(0, 229, 255, 0.34)',
   cyan: '#00e5ff',
-  cyanSoft: 'rgba(0, 229, 255, 0.25)',
+  electricBlue: '#2563eb',
+  electricBlueBright: '#38bdf8',
+  cyanSoft: 'rgba(0, 229, 255, 0.26)',
   green: '#22c55e',
-  danger: '#ef4444',
+  danger: '#ff3b5c',
+  dangerSoft: 'rgba(255, 59, 92, 0.28)',
   text: '#e2ecf7',
-  muted: '#7f97b8',
-};
+  muted: '#8ca6cb',
+});
 
 /**
  * Clamp a numeric value within [min, max].

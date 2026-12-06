@@ -57,8 +57,9 @@ export class FirewallManager {
   /**
    * Render active firewall indicators.
    * @param {CanvasRenderingContext2D} _ctx
+   * @param {number} [_elapsedTime=0]
    */
-  render(_ctx) {
+  render(_ctx, _elapsedTime = 0) {
     // Placeholder for future firewall rendering.
   }
 }

@@ -1,4 +1,5 @@
 import { COLORS, clamp, distance } from './utils.js';
+import { drawGlowEffect, drawGlowingConnection } from './renderer.js';
 
 export const NODE_TYPES = Object.freeze({
   ENTRY: 'entry',
@@ -207,45 +208,109 @@ export class Network {
   }
 
   /**
-   * Render network links and nodes onto the canvas.
+   * Render glowing network links, nodes, and threat ingress indicators onto the canvas.
    * @param {CanvasRenderingContext2D} ctx
+   * @param {number} [elapsedTime=0]
    */
-  render(ctx) {
+  render(ctx, elapsedTime = 0) {
     ctx.save();
 
-    // Render links
-    ctx.strokeStyle = COLORS.cyanSoft;
-    ctx.lineWidth = 2;
-    for (const [fromId, toId] of this.links) {
+    // Render glowing connections with subtle traveling data pulses
+    for (let i = 0; i < this.links.length; i += 1) {
+      const [fromId, toId] = this.links[i];
       const from = this.getNodeById(fromId);
       const to = this.getNodeById(toId);
       if (!from || !to) continue;
 
-      ctx.beginPath();
-      ctx.moveTo(from.x, from.y);
-      ctx.lineTo(to.x, to.y);
-      ctx.stroke();
+      const pulseProgress = (elapsedTime * 0.42 + i * 0.21) % 1;
+      drawGlowingConnection(ctx, from.x, from.y, to.x, to.y, {
+        pulseProgress,
+      });
     }
 
-    // Render nodes
+    // Render nodes with type-specific glow halos and clean typography
     for (const node of this.nodes) {
+      const isCore = node.type === NODE_TYPES.CORE;
+      const isEntry = node.type === NODE_TYPES.ENTRY;
+
+      const glowColor = node.compromised || isEntry
+        ? 'rgba(255, 59, 92, 0.34)'
+        : isCore
+          ? 'rgba(34, 197, 94, 0.36)'
+          : 'rgba(0, 229, 255, 0.30)';
+
+      drawGlowEffect(
+        ctx,
+        node.x,
+        node.y,
+        node.radius * 0.4,
+        node.radius * 2.15,
+        glowColor,
+        'rgba(4, 8, 20, 0)'
+      );
+
+      // Red cyberattack ingress pulse ring on entry nodes
+      if (isEntry && !node.compromised) {
+        const pulse = 0.5 + 0.5 * Math.sin(elapsedTime * 3.2);
+        ctx.beginPath();
+        ctx.arc(node.x, node.y, node.radius + 5 + pulse * 3, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(255, 59, 92, ${(0.25 + pulse * 0.45).toFixed(2)})`;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+
+      // Main node body
       ctx.beginPath();
       ctx.arc(node.x, node.y, node.radius, 0, Math.PI * 2);
-      ctx.fillStyle = node.compromised ? '#2a0f18' : '#0d1526';
+      ctx.fillStyle = node.compromised ? '#2a0f18' : '#081328';
       ctx.fill();
+
       ctx.lineWidth = node.selected ? 3 : 2;
-      ctx.strokeStyle = node.compromised
+      ctx.strokeStyle = node.compromised || isEntry
         ? COLORS.danger
-        : node.type === NODE_TYPES.CORE
+        : isCore
           ? COLORS.green
           : COLORS.cyan;
       ctx.stroke();
 
-      // Node label
-      ctx.fillStyle = COLORS.muted;
-      ctx.font = '500 11px "Segoe UI", Roboto, sans-serif';
+      // Inner structural ring
+      ctx.beginPath();
+      ctx.arc(node.x, node.y, node.radius * 0.48, 0, Math.PI * 2);
+      ctx.strokeStyle = isEntry
+        ? 'rgba(255, 59, 92, 0.65)'
+        : isCore
+          ? 'rgba(34, 197, 94, 0.7)'
+          : 'rgba(56, 189, 248, 0.55)';
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+
+      // Selection targeting reticle
+      if (node.selected) {
+        ctx.save();
+        ctx.strokeStyle = COLORS.cyan;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.arc(node.x, node.y, node.radius + 7, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Readable node label with subtle dark backdrop
+      ctx.font = '600 12px "Segoe UI", Roboto, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(node.label, node.x, node.y + node.radius + 15);
+      const labelY = node.y + node.radius + 18;
+      const metrics = ctx.measureText(node.label);
+      const padX = 6;
+      ctx.fillStyle = 'rgba(4, 8, 20, 0.78)';
+      ctx.fillRect(
+        node.x - metrics.width / 2 - padX,
+        labelY - 11,
+        metrics.width + padX * 2,
+        15
+      );
+      ctx.fillStyle = isEntry ? '#fda4af' : COLORS.text;
+      ctx.fillText(node.label, node.x, labelY);
     }
 
     ctx.restore();
