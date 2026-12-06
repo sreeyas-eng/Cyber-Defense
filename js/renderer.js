@@ -593,6 +593,24 @@ export function drawNetworkNode(ctx, node, elapsedTime = 0) {
     ctx.restore();
   }
 
+  // Visual damage impact flash & floating damage readout
+  if (node.damageFlashTimer > 0 && node.lastDamageAmount > 0) {
+    const progress = 1 - Math.min(1, node.damageFlashTimer / 0.65);
+    const alpha = Math.max(0, 1 - progress);
+    ctx.save();
+    if (!isDestroyed) {
+      traceNodeShape(ctx, node.x, node.y, node.radius + 2 + progress * 10, shape);
+      ctx.strokeStyle = `rgba(255, 59, 92, ${(0.85 * alpha).toFixed(2)})`;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+    ctx.font = '700 12px ui-monospace, "Cascadia Code", Consolas, monospace';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = `rgba(255, 110, 134, ${alpha.toFixed(2)})`;
+    ctx.fillText(`-${node.lastDamageAmount}`, node.x, node.y - node.radius - 22 - progress * 14);
+    ctx.restore();
+  }
+
   // Visual health bar above the node
   drawNodeHealthBar(ctx, node.x, node.y - node.radius - 13, node.health, node.maxHealth, {
     fillColor: palette.barColor,

@@ -82,6 +82,8 @@ export class NetworkNode {
     this.underAttack = Boolean(underAttack);
     this.underAttackTimer = 0;
     this.shieldHitTimer = 0;
+    this.damageFlashTimer = 0;
+    this.lastDamageAmount = 0;
     this.hovered = false;
     this.selected = false;
     this.invalidFlashTimer = 0;
@@ -133,6 +135,8 @@ export class NetworkNode {
       this.underAttack = false;
       this.underAttackTimer = 0;
       this.shieldHitTimer = 0;
+      this.damageFlashTimer = 0;
+      this.lastDamageAmount = 0;
       this.isProtected = false;
       this.firewallId = null;
       this.firewallDefense = 0;
@@ -273,6 +277,16 @@ export class NetworkNode {
   }
 
   /**
+   * Trigger a visual damage flash and floating impact indicator when hit by a threat.
+   * @param {number} amount
+   * @param {number} [duration=0.65]
+   */
+  triggerDamageFeedback(amount, duration = 0.65) {
+    this.lastDamageAmount = Math.max(0, Math.round(amount));
+    this.damageFlashTimer = Math.max(this.damageFlashTimer, duration);
+  }
+
+  /**
    * Toggle active attack alert status (ignored if destroyed).
    * @param {boolean} active
    * @param {number} [duration=0] - Optional auto-clear duration in seconds.
@@ -362,6 +376,8 @@ export class NetworkNode {
     this.underAttack = false;
     this.underAttackTimer = 0;
     this.shieldHitTimer = 0;
+    this.damageFlashTimer = 0;
+    this.lastDamageAmount = 0;
     this.hovered = false;
     this.selected = false;
     this.invalidFlashTimer = 0;
@@ -695,6 +711,9 @@ export class Network {
       }
       if (node.shieldHitTimer > 0) {
         node.shieldHitTimer = Math.max(0, node.shieldHitTimer - dt);
+      }
+      if (node.damageFlashTimer > 0) {
+        node.damageFlashTimer = Math.max(0, node.damageFlashTimer - dt);
       }
       if (node.underAttackTimer > 0) {
         node.underAttackTimer = Math.max(0, node.underAttackTimer - dt);

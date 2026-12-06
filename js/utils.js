@@ -53,6 +53,46 @@ export function distance(x1, y1, x2, y2) {
   return Math.hypot(x2 - x1, y2 - y1);
 }
 
+/**
+ * Fast squared-distance circle intersection test without Math.sqrt.
+ * @param {number} x1
+ * @param {number} y1
+ * @param {number} r1
+ * @param {number} x2
+ * @param {number} y2
+ * @param {number} r2
+ * @returns {boolean}
+ */
+export function circlesIntersect(x1, y1, r1, x2, y2, r2) {
+  if (
+    !Number.isFinite(x1) ||
+    !Number.isFinite(y1) ||
+    !Number.isFinite(r1) ||
+    !Number.isFinite(x2) ||
+    !Number.isFinite(y2) ||
+    !Number.isFinite(r2)
+  ) {
+    return false;
+  }
+
+  const radiusSum = Math.max(0, r1) + Math.max(0, r2);
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  return dx * dx + dy * dy <= radiusSum * radiusSum;
+}
+
+/**
+ * Check collision between two circular entities ({ x, y, radius }).
+ * Safely returns false for null, undefined, or malformed objects.
+ * @param {{ x: number, y: number, radius: number } | null | undefined} a
+ * @param {{ x: number, y: number, radius: number } | null | undefined} b
+ * @returns {boolean}
+ */
+export function entitiesCollide(a, b) {
+  if (!a || !b) return false;
+  return circlesIntersect(a.x, a.y, a.radius, b.x, b.y, b.radius);
+}
+
 let idSequence = 0;
 
 /**

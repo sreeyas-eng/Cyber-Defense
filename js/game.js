@@ -141,6 +141,7 @@ export class Game {
       this.eventBus.on('input:increaseAllocation', () => this.allocateFirewallToSelectedNode()),
       this.eventBus.on('input:decreaseAllocation', () => this.decreaseFirewallAllocation()),
       this.eventBus.on('threat:neutralized', ({ threat }) => this.handleThreatNeutralized(threat)),
+      this.eventBus.on('threat:collision', (payload) => this.handleThreatCollision(payload)),
       this.eventBus.on('threat:reachedNode', ({ threat, node }) =>
         this.handleThreatAttackNode(threat, node)
       ),
@@ -714,14 +715,17 @@ export class Game {
   }
 
   /**
-   * Apply mitigated or unmitigated threat damage to a node once per threat-node pair.
+   * Apply mitigated or unmitigated threat damage to a node, respecting repeat-damage rules.
    * @param {import('./enemies.js').CyberThreat} threat
    * @param {import('./network.js').NetworkNode} node
    * @param {number} [alertDuration=0.75]
    * @returns {number} Actual damage applied.
    */
   applyThreatDamageToNode(threat, node, alertDuration = 0.75) {
-    if (threat.hasDamagedNode(node.id)) {
+    if (!threat || !node || !threat.isAlive() || node.isDestroyed()) {
+      return 0;
+    }
+    if (!threat.canDamageNode(node.id)) {
       return 0;
     }
 
@@ -730,7 +734,9 @@ export class Game {
     if (mitigated) {
       node.triggerShieldHit(0.45);
     }
+
     node.takeDamage(damage);
+    node.triggerDamageFeedback(damage, 0.65);
     node.setUnderAttack(true, alertDuration);
 
     if (node.isDestroyed()) {
@@ -741,21 +747,41 @@ export class Game {
       if (this.player.getSelectedNodeId() === node.id) {
         this.commitNodeSelection(null);
       }
+      this.eventBus.emit('node:destroyed', { node, threat });
     }
 
     return damage;
   }
 
   /**
+   * Resolve a detected collision between an active threat and a network node.
+   * @param {{ threat: import('./enemies.js').CyberThreat, node: import('./network.js').NetworkNode, isCore?: boolean, isFinalTarget?: boolean }} payload
+   */
+  handleThreatCollision({ threat, node, isCore = false, isFinalTarget = false } = {}) {
+    if (!this.stateManager.is(GAME_STATES.PLAYING)) return;
+    if (!threat || !node || !threat.isAlive() || node.isDestroyed()) return;
+
+    if (isCore) {
+      this.handleThreatReachedCore(threat, node);
+      threat.deactivate('core');
+      return;
+    }
+
+    this.applyThreatDamageToNode(threat, node, 0.75);
+    if (isFinalTarget) {
+      threat.deactivate('resolved');
+    }
+    this.syncUI();
+  }
+
+  /**
    * Handle a threat attacking an intermediate network node.
-   * Protected nodes take mitigated damage; unprotected nodes take full attack strength.
-   * Prevents duplicate damage from the same threat to the same node.
    * @param {import('./enemies.js').CyberThreat} threat
    * @param {import('./network.js').NetworkNode | null} node
    */
   handleThreatAttackNode(threat, node) {
     if (!this.stateManager.is(GAME_STATES.PLAYING) || !threat || !node) return;
-    if (threat.hasDamagedNode(node.id)) return;
+    if (!threat.canDamageNode(node.id)) return;
 
     this.applyThreatDamageToNode(threat, node, 0.75);
     this.syncUI();
@@ -768,7 +794,7 @@ export class Game {
    */
   handleThreatReachedCore(threat, node) {
     if (!this.stateManager.is(GAME_STATES.PLAYING) || !threat) return;
-    if (threat.coreDamageApplied || (node && threat.hasDamagedNode(node.id))) return;
+    if (threat.coreDamageApplied || (node && !threat.canDamageNode(node.id))) return;
 
     threat.coreDamageApplied = true;
     const damage = node
@@ -776,6 +802,7 @@ export class Game {
       : threat.attackStrength;
 
     this.player.takeDamage(damage);
+    threat.deactivate('core');
     this.syncUI();
 
     if (this.player.integrity <= 0 || (node && node.isDestroyed())) {

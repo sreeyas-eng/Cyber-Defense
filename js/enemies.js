@@ -1,4 +1,4 @@
-import { COLORS, createId } from './utils.js';
+import { COLORS, createId, entitiesCollide } from './utils.js';
 import { drawGlowEffect, drawNodeHealthBar } from './renderer.js';
 
 export const THREAT_TYPES = Object.freeze({
@@ -95,7 +95,12 @@ export class CyberThreat {
 
     this.path = Array.isArray(config.path) ? [...config.path] : [];
     this.pathIndex = config.pathIndex ?? (this.path.length > 1 ? 1 : 0);
+    this.spawnNodeId = config.spawnNodeId ?? this.path[0] ?? null;
     this.angle = 0;
+
+    this.allowRepeatedDamage = Boolean(config.allowRepeatedDamage ?? false);
+    this.repeatDamageCooldown = Math.max(0.2, config.repeatDamageCooldown ?? 1.0);
+    this.consumeOnImpact = Boolean(config.consumeOnImpact ?? false);
 
     this.active = true;
     this.neutralized = false;
@@ -103,6 +108,8 @@ export class CyberThreat {
     this.coreDamageApplied = false;
     /** @type {Set<string>} */
     this.damagedNodes = new Set();
+    /** @type {Map<string, number>} */
+    this.nodeHitTimers = new Map();
   }
 
   /**
@@ -116,12 +123,41 @@ export class CyberThreat {
   }
 
   /**
+   * Determine if this threat is permitted to damage the specified node right now.
+   * Blocks repeated hits unless allowRepeatedDamage is explicitly enabled and cooled down.
+   * @param {string} nodeId
+   * @returns {boolean}
+   */
+  canDamageNode(nodeId) {
+    if (!nodeId || !this.isAlive()) return false;
+    if (!this.allowRepeatedDamage) {
+      return !this.damagedNodes.has(nodeId);
+    }
+    return (this.nodeHitTimers.get(nodeId) ?? 0) <= 0;
+  }
+
+  /**
    * Record that this threat has applied damage to a given node.
    * @param {string} nodeId
    */
   markNodeDamaged(nodeId) {
-    if (nodeId) {
-      this.damagedNodes.add(nodeId);
+    if (!nodeId) return;
+    this.damagedNodes.add(nodeId);
+    if (this.allowRepeatedDamage) {
+      this.nodeHitTimers.set(nodeId, this.repeatDamageCooldown);
+    }
+  }
+
+  /**
+   * Deactivate this threat cleanly after attack resolution.
+   * @param {'resolved' | 'core' | 'neutralized'} [reason='resolved']
+   */
+  deactivate(reason = 'resolved') {
+    this.active = false;
+    if (reason === 'core') {
+      this.reachedCore = true;
+    } else if (reason === 'neutralized') {
+      this.neutralized = true;
     }
   }
 
@@ -160,6 +196,17 @@ export class CyberThreat {
    */
   updateMovement(dt, network, onReachNode) {
     if (!this.isAlive() || !network || dt <= 0) return;
+
+    if (this.allowRepeatedDamage && this.nodeHitTimers.size > 0) {
+      for (const [nodeId, remaining] of this.nodeHitTimers.entries()) {
+        const nextRemaining = Math.max(0, remaining - dt);
+        if (nextRemaining === 0) {
+          this.nodeHitTimers.delete(nodeId);
+        } else {
+          this.nodeHitTimers.set(nodeId, nextRemaining);
+        }
+      }
+    }
 
     let remainingDistance = this.speed * dt;
 
@@ -454,6 +501,7 @@ export class EnemyManager {
 
     this.updateWaveSpawning(dt, network);
     this.updateThreatMovement(dt, network);
+    this.detectNodeCollisions(network);
     this.cleanupInactiveThreats();
   }
 
@@ -507,18 +555,78 @@ export class EnemyManager {
     if (!network) return;
 
     for (const threat of this.enemies) {
-      if (!threat.isAlive()) continue;
+      if (!threat || !threat.isAlive()) continue;
 
       threat.updateMovement(dt, network, (movedThreat, node) => {
-        if (movedThreat.pathIndex >= movedThreat.path.length - 1) {
-          if (this.eventBus) {
-            this.eventBus.emit('threat:reachedCore', { threat: movedThreat, node });
-          }
-        } else if (this.eventBus) {
-          this.eventBus.emit('threat:reachedNode', { threat: movedThreat, node });
+        if (!movedThreat || !node || node.isDestroyed()) return;
+        const isCore = node.type === 'core';
+        const isFinalTarget =
+          isCore ||
+          movedThreat.consumeOnImpact ||
+          movedThreat.pathIndex >= movedThreat.path.length - 1;
+
+        if (node.type !== 'entry' && movedThreat.canDamageNode(node.id)) {
+          this.emitCollision(movedThreat, node, isCore, isFinalTarget);
         }
       });
     }
+  }
+
+  /**
+   * Perform efficient radius-based collision detection between active threats and network nodes.
+   * Accounts for different threat and node sizes and skips destroyed/invalid references.
+   * @param {import('./network.js').Network | null} network
+   */
+  detectNodeCollisions(network) {
+    if (!network || !Array.isArray(network.nodes) || this.enemies.length === 0) {
+      return;
+    }
+
+    const targetNodes = network.nodes.filter(
+      (node) => node && !node.isDestroyed() && node.type !== 'entry'
+    );
+    if (targetNodes.length === 0) return;
+
+    for (const threat of this.enemies) {
+      if (!threat || !threat.isAlive()) continue;
+
+      for (const node of targetNodes) {
+        if (!node || node.isDestroyed() || node.id === threat.spawnNodeId) continue;
+
+        if (entitiesCollide(threat, node)) {
+          if (!threat.canDamageNode(node.id)) continue;
+
+          const isCore = node.type === 'core';
+          const isFinalTarget =
+            isCore ||
+            threat.consumeOnImpact ||
+            node.id === threat.path[threat.path.length - 1];
+
+          this.emitCollision(threat, node, isCore, isFinalTarget);
+
+          if (!threat.isAlive()) {
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * Emit a unified collision event onto the EventBus.
+   * @param {CyberThreat} threat
+   * @param {import('./network.js').NetworkNode} node
+   * @param {boolean} isCore
+   * @param {boolean} isFinalTarget
+   */
+  emitCollision(threat, node, isCore, isFinalTarget) {
+    if (!this.eventBus || !threat || !node) return;
+    this.eventBus.emit('threat:collision', {
+      threat,
+      node,
+      isCore,
+      isFinalTarget,
+    });
   }
 
   /**
