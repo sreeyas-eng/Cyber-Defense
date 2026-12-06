@@ -1,4 +1,5 @@
 export const REQUIRED_LEVEL_COUNT = 3;
+export const PROGRESSION_STORAGE_KEY = 'cyber-defense:progression:v1';
 
 /**
  * Reusable factory for configuring an individual network node's position and properties.
@@ -403,22 +404,262 @@ export const LEVELS = Object.freeze([
 ]);
 
 /**
- * Manages progression across the three configured Cyber Defense levels.
+ * Manages progression, unlocks, completion tracking, and localStorage persistence
+ * across the three configured Cyber Defense levels.
  */
 export class LevelManager {
   /**
    * @param {object} [options]
    * @param {Array<object>} [options.levels=LEVELS]
    * @param {import('./events.js').EventBus | null} [options.eventBus=null]
+   * @param {string} [options.storageKey=PROGRESSION_STORAGE_KEY]
+   * @param {Storage | null} [options.storage]
    */
-  constructor({ levels = LEVELS, eventBus = null } = {}) {
+  constructor({
+    levels = LEVELS,
+    eventBus = null,
+    storageKey = PROGRESSION_STORAGE_KEY,
+    storage = typeof window !== 'undefined' ? window.localStorage : null,
+  } = {}) {
     if (!Array.isArray(levels) || levels.length !== REQUIRED_LEVEL_COUNT) {
       throw new Error(`LevelManager requires exactly ${REQUIRED_LEVEL_COUNT} levels.`);
     }
 
     this.levels = levels;
     this.eventBus = eventBus;
+    this.storageKey = storageKey;
+    this.storage = storage;
     this.currentIndex = 0;
+
+    this.unlockedMaxLevel = 1;
+    /** @type {Set<number>} */
+    this.completedLevels = new Set();
+    /** @type {Map<number, number>} */
+    this.bestScores = new Map();
+
+    this.loadProgression();
+  }
+
+  /**
+   * Load unlocked and completed level progression safely from localStorage.
+   */
+  loadProgression() {
+    this.unlockedMaxLevel = 1;
+    this.completedLevels.clear();
+    this.bestScores.clear();
+
+    if (!this.storage) return;
+
+    try {
+      const raw = this.storage.getItem(this.storageKey);
+      if (!raw) return;
+
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return;
+
+      if (Array.isArray(parsed.completedLevels)) {
+        for (const id of parsed.completedLevels) {
+          if (Number.isInteger(id) && id >= 1 && id <= this.levels.length) {
+            this.completedLevels.add(id);
+          }
+        }
+      }
+
+      let unlocked = 1;
+      if (this.completedLevels.has(1)) {
+        unlocked = 2;
+      }
+      if (this.completedLevels.has(1) && this.completedLevels.has(2)) {
+        unlocked = 3;
+      }
+      if (
+        Number.isInteger(parsed.unlockedMaxLevel) &&
+        parsed.unlockedMaxLevel >= 1 &&
+        parsed.unlockedMaxLevel <= this.levels.length
+      ) {
+        unlocked = Math.max(1, Math.min(unlocked, parsed.unlockedMaxLevel));
+      }
+      // Always guarantee completed Level 1 unlocks Level 2 and completed Level 2 unlocks Level 3
+      if (this.completedLevels.has(1)) unlocked = Math.max(unlocked, 2);
+      if (this.completedLevels.has(2) && this.completedLevels.has(1)) {
+        unlocked = Math.max(unlocked, 3);
+      }
+      this.unlockedMaxLevel = unlocked;
+
+      if (parsed.bestScores && typeof parsed.bestScores === 'object') {
+        for (const [key, value] of Object.entries(parsed.bestScores)) {
+          const levelId = Number(key);
+          if (
+            Number.isInteger(levelId) &&
+            levelId >= 1 &&
+            levelId <= this.levels.length &&
+            Number.isFinite(value) &&
+            value >= 0
+          ) {
+            this.bestScores.set(levelId, Math.round(value));
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed storage data and fall back cleanly to Level 1 unlocked only.
+      this.unlockedMaxLevel = 1;
+      this.completedLevels.clear();
+      this.bestScores.clear();
+    }
+  }
+
+  /**
+   * Persist current unlocked & completed level progression to localStorage.
+   */
+  saveProgression() {
+    if (!this.storage) return;
+
+    try {
+      const payload = {
+        unlockedMaxLevel: this.unlockedMaxLevel,
+        completedLevels: [...this.completedLevels].sort((a, b) => a - b),
+        bestScores: Object.fromEntries(this.bestScores.entries()),
+      };
+      this.storage.setItem(this.storageKey, JSON.stringify(payload));
+    } catch {
+      // Ignore storage quota / private browsing write errors gracefully.
+    }
+  }
+
+  /**
+   * Check whether a 1-based level number is unlocked for play.
+   * @param {number} levelNumber
+   * @returns {boolean}
+   */
+  isLevelUnlocked(levelNumber) {
+    return (
+      Number.isInteger(levelNumber) &&
+      levelNumber >= 1 &&
+      levelNumber <= this.levels.length &&
+      levelNumber <= this.unlockedMaxLevel
+    );
+  }
+
+  /**
+   * Check whether a 0-based level index is unlocked.
+   * @param {number} index
+   * @returns {boolean}
+   */
+  isLevelUnlockedByIndex(index) {
+    return Number.isInteger(index) && index >= 0 && index < this.levels.length && this.isLevelUnlocked(index + 1);
+  }
+
+  /**
+   * Check whether a 1-based level number has been completed.
+   * @param {number} levelNumber
+   * @returns {boolean}
+   */
+  isLevelCompleted(levelNumber) {
+    return this.completedLevels.has(levelNumber);
+  }
+
+  /**
+   * Highest unlocked level number (1..3).
+   * @returns {number}
+   */
+  getUnlockedMaxLevel() {
+    return this.unlockedMaxLevel;
+  }
+
+  /**
+   * Retrieve the best recorded score for a given 1-based level number.
+   * @param {number} levelNumber
+   * @returns {number}
+   */
+  getBestScore(levelNumber) {
+    return this.bestScores.get(levelNumber) ?? 0;
+  }
+
+  /**
+   * Return structured UI cards data for all configured levels.
+   * @returns {Array<{
+   *   index: number,
+   *   id: number,
+   *   name: string,
+   *   difficulty: string,
+   *   description: string,
+   *   unlocked: boolean,
+   *   completed: boolean,
+   *   bestScore: number,
+   *   timeLimitSeconds: number | null
+   * }>}
+   */
+  getProgressionSummaries() {
+    return this.levels.map((level, index) => ({
+      index,
+      id: level.id,
+      name: level.name,
+      difficulty: level.difficultyLabel || 'Normal',
+      description: level.description,
+      unlocked: this.isLevelUnlocked(level.id),
+      completed: this.isLevelCompleted(level.id),
+      bestScore: this.getBestScore(level.id),
+      timeLimitSeconds: level.timeLimitSeconds ?? null,
+    }));
+  }
+
+  /**
+   * Mark a level completed, unlock the sequential next level, update best score, and save.
+   * @param {number} levelNumber
+   * @param {number} [levelScore=0]
+   */
+  markLevelCompleted(levelNumber, levelScore = 0) {
+    if (!Number.isInteger(levelNumber) || levelNumber < 1 || levelNumber > this.levels.length) {
+      return;
+    }
+
+    this.completedLevels.add(levelNumber);
+
+    if (levelNumber === 1) {
+      this.unlockedMaxLevel = Math.max(this.unlockedMaxLevel, 2);
+    } else if (levelNumber === 2 && this.completedLevels.has(1)) {
+      this.unlockedMaxLevel = Math.max(this.unlockedMaxLevel, 3);
+    }
+
+    const cleanScore = Math.max(0, Math.round(Number.isFinite(levelScore) ? levelScore : 0));
+    const prevBest = this.bestScores.get(levelNumber) ?? 0;
+    if (cleanScore > prevBest) {
+      this.bestScores.set(levelNumber, cleanScore);
+    }
+
+    this.saveProgression();
+
+    if (this.eventBus) {
+      this.eventBus.emit('progression:updated', {
+        unlockedMaxLevel: this.unlockedMaxLevel,
+        completedLevels: [...this.completedLevels],
+      });
+    }
+  }
+
+  /**
+   * Clear saved progression and lock all levels beyond Level 1.
+   */
+  resetProgression() {
+    this.unlockedMaxLevel = 1;
+    this.completedLevels.clear();
+    this.bestScores.clear();
+    this.currentIndex = 0;
+
+    if (this.storage) {
+      try {
+        this.storage.removeItem(this.storageKey);
+      } catch {
+        // Ignore storage errors gracefully.
+      }
+    }
+
+    if (this.eventBus) {
+      this.eventBus.emit('progression:updated', {
+        unlockedMaxLevel: 1,
+        completedLevels: [],
+      });
+    }
   }
 
   /**
@@ -454,12 +695,26 @@ export class LevelManager {
   }
 
   /**
-   * Switch to a specific 0-based level index if valid.
+   * Switch to a specific 0-based level index if valid and unlocked.
+   * Prevents skipping locked levels.
    * @param {number} index
+   * @param {object} [options]
+   * @param {boolean} [options.ignoreLock=false]
    * @returns {object | null}
    */
-  loadLevel(index) {
+  loadLevel(index, { ignoreLock = false } = {}) {
     if (!Number.isInteger(index) || index < 0 || index >= this.levels.length) {
+      return null;
+    }
+
+    if (!ignoreLock && !this.isLevelUnlockedByIndex(index)) {
+      if (this.eventBus) {
+        this.eventBus.emit('level:locked', {
+          index,
+          level: this.levels[index],
+          unlockedMaxLevel: this.unlockedMaxLevel,
+        });
+      }
       return null;
     }
 

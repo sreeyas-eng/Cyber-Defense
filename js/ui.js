@@ -137,7 +137,11 @@ export class UI {
         if (!button || button.disabled || !this.eventBus) return;
         const action = button.getAttribute('data-action');
         if (action) {
-          this.eventBus.emit(action);
+          const payload = {};
+          if (button.dataset.levelIndex !== undefined) {
+            payload.levelIndex = Number(button.dataset.levelIndex);
+          }
+          this.eventBus.emit(action, payload);
         }
       },
       { signal: this._abortController.signal }
@@ -203,6 +207,8 @@ export class UI {
     awaitingLevelIntro = false,
     levelIntro = null,
     introMeta = null,
+    progressionSummaries = [],
+    unlockedMaxLevel = 1,
     awaitingWaveLaunch = false,
     gameOverReason = null,
     status,
@@ -314,6 +320,8 @@ export class UI {
       awaitingLevelIntro,
       levelIntro,
       introMeta,
+      progressionSummaries,
+      unlockedMaxLevel,
     });
   }
 
@@ -402,6 +410,133 @@ export class UI {
    */
   renderOverlay(state, scoreSummary = {}) {
     if (!this.overlayEl) return;
+
+    // Level selection & progression hub in MENU state
+    if (
+      state === GAME_STATES.MENU &&
+      Array.isArray(scoreSummary.progressionSummaries) &&
+      scoreSummary.progressionSummaries.length > 0
+    ) {
+      const summaries = scoreSummary.progressionSummaries;
+      const unlockedCount = summaries.filter((item) => item.unlocked).length;
+      const completedCount = summaries.filter((item) => item.completed).length;
+
+      const card = document.createElement('div');
+      card.className = 'overlay-card';
+      card.dataset.state = GAME_STATES.MENU;
+
+      const heading = document.createElement('h2');
+      heading.textContent = 'CYBER DEFENSE';
+
+      const subtitle = document.createElement('p');
+      subtitle.textContent =
+        'Select an operational sector to deploy firewall defenses. Complete each level to unlock the next tier.';
+
+      const summaryBar = document.createElement('div');
+      summaryBar.className = 'progression-summary-bar';
+
+      const unlockedPill = document.createElement('span');
+      unlockedPill.textContent = `Unlocked: ${unlockedCount} / ${summaries.length}`;
+      const completedPill = document.createElement('span');
+      completedPill.textContent = `Completed: ${completedCount} / ${summaries.length}`;
+      const scorePill = document.createElement('span');
+      scorePill.textContent = `Campaign Score: ${scoreSummary.score ?? 0}`;
+      summaryBar.append(unlockedPill, completedPill, scorePill);
+
+      const grid = document.createElement('div');
+      grid.className = 'level-select-grid';
+
+      for (const item of summaries) {
+        const levelBtn = document.createElement('button');
+        levelBtn.type = 'button';
+        levelBtn.className = 'level-card';
+        levelBtn.dataset.action = 'ui:selectLevel';
+        levelBtn.dataset.levelIndex = String(item.index);
+        levelBtn.dataset.unlocked = item.unlocked ? 'true' : 'false';
+        levelBtn.dataset.completed = item.completed ? 'true' : 'false';
+        if (!item.unlocked) {
+          levelBtn.setAttribute('aria-disabled', 'true');
+        }
+
+        const header = document.createElement('div');
+        header.className = 'level-card-header';
+
+        const sectorEl = document.createElement('span');
+        sectorEl.className = 'level-card-sector';
+        sectorEl.textContent = `LEVEL ${item.id}`;
+
+        const diffEl = document.createElement('span');
+        diffEl.className = 'level-difficulty-badge';
+        diffEl.dataset.difficulty = item.difficulty.toLowerCase();
+        diffEl.textContent = item.difficulty;
+
+        header.append(sectorEl, diffEl);
+
+        const titleEl = document.createElement('div');
+        titleEl.className = 'level-card-title';
+        titleEl.textContent = item.name;
+
+        const descEl = document.createElement('p');
+        descEl.className = 'level-card-desc';
+        descEl.textContent = item.unlocked
+          ? item.description
+          : `Locked — complete Level ${item.id - 1} to unlock this sector.`;
+
+        const footer = document.createElement('div');
+        footer.className = 'level-card-footer';
+
+        const statusEl = document.createElement('span');
+        statusEl.className = 'level-status-pill';
+        if (item.completed) {
+          statusEl.dataset.status = 'completed';
+          statusEl.textContent = '✓ COMPLETED';
+        } else if (item.unlocked) {
+          statusEl.dataset.status = 'unlocked';
+          statusEl.textContent = 'UNLOCKED';
+        } else {
+          statusEl.dataset.status = 'locked';
+          statusEl.textContent = 'LOCKED';
+        }
+
+        const metaRight = document.createElement('span');
+        metaRight.textContent =
+          item.bestScore > 0
+            ? `Best: ${item.bestScore}`
+            : item.unlocked
+              ? item.timeLimitSeconds
+                ? `Timer: ${item.timeLimitSeconds}s`
+                : 'No Timer'
+              : `Req: L${item.id - 1}`;
+
+        footer.append(statusEl, metaRight);
+        levelBtn.append(header, titleEl, descEl, footer);
+        grid.appendChild(levelBtn);
+      }
+
+      const actions = document.createElement('div');
+      actions.className = 'overlay-actions';
+
+      const frontierIndex = Math.max(0, Math.min(summaries.length - 1, (scoreSummary.unlockedMaxLevel ?? 1) - 1));
+      const playBtn = document.createElement('button');
+      playBtn.type = 'button';
+      playBtn.className = 'btn';
+      playBtn.dataset.action = 'ui:selectLevel';
+      playBtn.dataset.levelIndex = String(frontierIndex);
+      playBtn.textContent =
+        frontierIndex > 0 ? `Play Level ${frontierIndex + 1}` : 'Start Level 1';
+
+      const resetBtn = document.createElement('button');
+      resetBtn.type = 'button';
+      resetBtn.className = 'btn btn-secondary';
+      resetBtn.dataset.action = 'ui:resetProgression';
+      resetBtn.textContent = 'Reset Progress';
+      resetBtn.disabled = unlockedCount <= 1 && completedCount === 0;
+
+      actions.append(playBtn, resetBtn);
+      card.append(heading, subtitle, summaryBar, grid, actions);
+      this.overlayEl.replaceChildren(card);
+      return;
+    }
 
     // Show interactive Level Introduction modal before active level play begins
     if (state === GAME_STATES.PLAYING && scoreSummary.awaitingLevelIntro && scoreSummary.levelIntro) {

@@ -133,7 +133,10 @@ export class Game {
         this.syncUI();
       }),
       this.eventBus.on('level:loaded', () => this.syncUI()),
+      this.eventBus.on('progression:updated', () => this.syncUI()),
       this.eventBus.on('ui:start', () => this.startGame()),
+      this.eventBus.on('ui:selectLevel', (payload) => this.selectAndStartLevel(payload?.levelIndex)),
+      this.eventBus.on('ui:resetProgression', () => this.resetCampaignProgression()),
       this.eventBus.on('ui:startLevel', () => this.beginLevelPlay()),
       this.eventBus.on('ui:resume', () => this.resumeGame()),
       this.eventBus.on('ui:pauseToggle', () => this.togglePause()),
@@ -141,14 +144,14 @@ export class Game {
       this.eventBus.on('ui:decreaseAllocation', () => this.decreaseFirewallAllocation()),
       this.eventBus.on('ui:launchWave', () => this.launchCurrentWave()),
       this.eventBus.on('ui:nextLevel', () => this.advanceLevel()),
-      this.eventBus.on('ui:reset', () => this.reset({ toMenu: false })),
-      this.eventBus.on('ui:menu', () => this.reset({ toMenu: true })),
+      this.eventBus.on('ui:reset', () => this.restartCurrentRun()),
+      this.eventBus.on('ui:menu', () => this.returnToMenu()),
       this.eventBus.on('node:selected', () => this.syncUI()),
       this.eventBus.on('node:cleared', () => this.syncUI()),
       this.eventBus.on('input:pauseToggle', () => this.togglePause()),
       this.eventBus.on('input:reset', () => {
         if (!this.stateManager.is(GAME_STATES.MENU)) {
-          this.reset({ toMenu: false });
+          this.restartCurrentRun();
         }
       }),
       this.eventBus.on('input:confirm', () => this.handleConfirmInput()),
@@ -208,17 +211,20 @@ export class Game {
   }
 
   /**
-   * Reset game state, current sector topology, player resources, and entities.
+   * Reset level-specific state, current sector topology, player resources, and entities.
+   * Preserves total campaign score across earlier levels when requested or advancing sectors.
    * @param {object} [options]
    * @param {boolean} [options.toMenu=false] - Whether to transition to MENU instead of PLAYING.
-   * @param {number} [options.levelIndex=0] - Sector index to load.
+   * @param {number} [options.levelIndex=0] - Sector index to load (must be unlocked).
+   * @param {boolean} [options.showIntro=!toMenu] - Whether to display level intro modal.
+   * @param {boolean} [options.preserveScore=false] - Whether to preserve completed earlier level scores.
    */
-  reset({ toMenu = false, levelIndex = 0, showIntro = !toMenu } = {}) {
+  reset({ toMenu = false, levelIndex = 0, showIntro = !toMenu, preserveScore = false } = {}) {
     const level = this.levelManager.loadLevel(levelIndex) || this.levelManager.reset();
 
-    if (level.id <= 1) {
+    if (!preserveScore && level.id <= 1) {
       this.scoreManager.resetAll();
-    } else {
+    } else if (!toMenu) {
       this.scoreManager.resetFromLevel(level.id);
     }
 
@@ -274,15 +280,85 @@ export class Game {
   }
 
   /**
-   * Start a new playthrough from Level 1.
+   * Start a new playthrough from the highest unlocked level (or Level 1).
    * @returns {boolean}
    */
   startGame() {
     if (!this.stateManager.is(GAME_STATES.MENU)) {
       return false;
     }
-    this.reset({ toMenu: false, levelIndex: 0, showIntro: true });
+    const targetIndex = Math.max(0, this.levelManager.getUnlockedMaxLevel() - 1);
+    return this.selectAndStartLevel(targetIndex);
+  }
+
+  /**
+   * Attempt to select and launch a specific 0-based level index.
+   * Prevents skipping locked levels and resets level-specific state cleanly.
+   * @param {number} levelIndex
+   * @returns {boolean}
+   */
+  selectAndStartLevel(levelIndex) {
+    if (!Number.isInteger(levelIndex) || levelIndex < 0 || levelIndex >= this.levelManager.getLevelCount()) {
+      return false;
+    }
+
+    if (!this.levelManager.isLevelUnlockedByIndex(levelIndex)) {
+      const targetNumber = levelIndex + 1;
+      this.showFeedback(
+        `Level ${targetNumber} is locked — complete Level ${targetNumber - 1} to unlock`,
+        'danger',
+        1.8
+      );
+      return false;
+    }
+
+    this.reset({
+      toMenu: false,
+      levelIndex,
+      showIntro: true,
+      preserveScore: levelIndex > 0,
+    });
     return true;
+  }
+
+  /**
+   * Restart either the full campaign (after VICTORY) or retry the current sector cleanly
+   * while preserving earlier completed campaign scores.
+   */
+  restartCurrentRun() {
+    if (this.stateManager.is(GAME_STATES.VICTORY)) {
+      this.reset({ toMenu: false, levelIndex: 0, showIntro: true, preserveScore: false });
+      return;
+    }
+    const currentIndex = this.levelManager.currentIndex;
+    this.reset({
+      toMenu: false,
+      levelIndex: currentIndex,
+      showIntro: true,
+      preserveScore: currentIndex > 0,
+    });
+  }
+
+  /**
+   * Return to the Level Selection Menu while preserving saved campaign progression and scores.
+   */
+  returnToMenu() {
+    this.reset({
+      toMenu: true,
+      levelIndex: this.levelManager.currentIndex,
+      showIntro: false,
+      preserveScore: true,
+    });
+  }
+
+  /**
+   * Clear saved progression in localStorage and reset to Level 1 unlocked only.
+   */
+  resetCampaignProgression() {
+    this.levelManager.resetProgression();
+    this.scoreManager.resetAll();
+    this.reset({ toMenu: true, levelIndex: 0, showIntro: false, preserveScore: false });
+    this.showFeedback('Campaign progression reset — only Level 1 unlocked', 'cyan', 1.8);
   }
 
   /**
@@ -354,6 +430,7 @@ export class Game {
       unusedResources: this.player.resources,
     });
     this.player.setScore(this.scoreManager.getTotalScore());
+    this.levelManager.markLevelCompleted(level.id, this.scoreManager.getLevelScore(level.id));
 
     if (completionBonus > 0) {
       this.showFeedback(
@@ -450,8 +527,10 @@ export class Game {
       this.launchCurrentWave();
     } else if (state === GAME_STATES.LEVEL_COMPLETE) {
       this.advanceLevel();
-    } else if (state === GAME_STATES.GAME_OVER || state === GAME_STATES.VICTORY) {
-      this.reset({ toMenu: false, levelIndex: 0 });
+    } else if (state === GAME_STATES.GAME_OVER) {
+      this.restartCurrentRun();
+    } else if (state === GAME_STATES.VICTORY) {
+      this.reset({ toMenu: false, levelIndex: 0, showIntro: true, preserveScore: false });
     }
   }
 
@@ -1003,6 +1082,8 @@ export class Game {
       awaitingLevelIntro: this.awaitingLevelIntro,
       levelIntro: level.intro || null,
       introMeta,
+      progressionSummaries: this.levelManager.getProgressionSummaries(),
+      unlockedMaxLevel: this.levelManager.getUnlockedMaxLevel(),
       awaitingWaveLaunch: this.enemyManager.isAwaitingLaunch(),
       gameOverReason: this.gameOverReason,
       status: this.getState(),
