@@ -1,21 +1,43 @@
-import { Game } from './game.js';
+import { Game, GAME_CONFIG } from './game.js';
+
+let activeGame = null;
 
 /**
- * Bootstrap Cyber Defense once the DOM is ready.
+ * Centralized game initialization entry point.
+ * Ensures a single Canvas and animation loop are active at any time.
+ *
+ * @param {object} [configOverrides]
+ * @returns {Game}
  */
-function bootstrap() {
+export function initGame(configOverrides = {}) {
   const canvas = document.getElementById('game-canvas');
   if (!(canvas instanceof HTMLCanvasElement)) {
     throw new Error('Could not locate #game-canvas element.');
   }
 
-  const game = new Game(canvas);
-  game.init();
-  game.start();
+  // Stop any existing loop before re-initializing to prevent duplicate loops.
+  if (activeGame) {
+    activeGame.stop();
+  }
+
+  const mergedConfig = {
+    ...GAME_CONFIG,
+    ...configOverrides,
+    canvas: {
+      ...GAME_CONFIG.canvas,
+      ...(configOverrides.canvas || {}),
+    },
+  };
+
+  activeGame = new Game(canvas, mergedConfig);
+  activeGame.init();
+  activeGame.start();
+
+  return activeGame;
 }
 
 if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', bootstrap);
+  document.addEventListener('DOMContentLoaded', () => initGame(), { once: true });
 } else {
-  bootstrap();
+  initGame();
 }

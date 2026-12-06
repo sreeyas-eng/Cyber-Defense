@@ -8,13 +8,15 @@ export class Player {
    * @param {object} [options]
    * @param {number} [options.startingResources=100]
    * @param {number} [options.maxIntegrity=100]
+   * @param {number} [options.initialScore=0]
    */
-  constructor({ startingResources = 100, maxIntegrity = 100 } = {}) {
+  constructor({ startingResources = 100, maxIntegrity = 100, initialScore = 0 } = {}) {
     this.startingResources = startingResources;
     this.maxIntegrity = maxIntegrity;
+    this.initialScore = initialScore;
     this.resources = startingResources;
     this.integrity = maxIntegrity;
-    this.score = 0;
+    this.score = initialScore;
   }
 
   /**
@@ -23,7 +25,7 @@ export class Player {
   reset() {
     this.resources = this.startingResources;
     this.integrity = this.maxIntegrity;
-    this.score = 0;
+    this.score = this.initialScore;
   }
 
   /**
