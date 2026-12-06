@@ -585,6 +585,73 @@ export class EnemyManager {
   }
 
   /**
+   * Return total number of threats configured across all waves in this level.
+   * @returns {number}
+   */
+  getTotalWaveThreats() {
+    return this.waves.reduce((sum, wave) => sum + Math.max(0, wave.count ?? 0), 0);
+  }
+
+  /**
+   * Count threats still queued to spawn in the current and remaining waves.
+   * @returns {number}
+   */
+  getQueuedThreatCount() {
+    if (this.waves.length === 0 || this.waveIndex >= this.waves.length) {
+      return 0;
+    }
+
+    let queued = Math.max(0, (this.waves[this.waveIndex].count ?? 0) - this.waveSpawned);
+    for (let i = this.waveIndex + 1; i < this.waves.length; i += 1) {
+      queued += Math.max(0, this.waves[i].count ?? 0);
+    }
+    return queued;
+  }
+
+  /**
+   * Return live active, queued, and total incoming threat counts for HUD telemetry.
+   * @returns {{ active: number, queued: number, total: number }}
+   */
+  getIncomingThreatCount() {
+    const active = this.getActiveThreats().length;
+    const queued = this.getQueuedThreatCount();
+    return {
+      active,
+      queued,
+      total: active + queued,
+    };
+  }
+
+  /**
+   * Summarize wave and threat-clearance objective progress for the active level.
+   * @returns {{
+   *   currentWave: number,
+   *   totalWaves: number,
+   *   clearedThreats: number,
+   *   totalThreats: number,
+   *   remainingThreats: number,
+   *   awaitingLaunch: boolean
+   * }}
+   */
+  getObjectiveProgress() {
+    const totalWaves = this.waves.length;
+    const currentWave =
+      totalWaves === 0 ? 0 : Math.min(totalWaves, this.waveIndex + 1);
+    const totalThreats = this.getTotalWaveThreats();
+    const { total: remainingThreats } = this.getIncomingThreatCount();
+    const clearedThreats = Math.max(0, totalThreats - remainingThreats);
+
+    return {
+      currentWave,
+      totalWaves,
+      clearedThreats,
+      totalThreats,
+      remainingThreats,
+      awaitingLaunch: this.awaitingLaunch,
+    };
+  }
+
+  /**
    * Check whether all configured waves have finished spawning and no threats or destruction effects remain active.
    * @returns {boolean}
    */

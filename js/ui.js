@@ -57,6 +57,20 @@ export function formatTime(totalSeconds) {
 }
 
 /**
+ * Format remaining seconds for timed levels (ceiling whole seconds while > 0).
+ * Returns "No Limit" when level has no time limit.
+ * @param {number | null | undefined} remainingSeconds
+ * @returns {string}
+ */
+export function formatRemainingTime(remainingSeconds) {
+  if (remainingSeconds === null || remainingSeconds === undefined || !Number.isFinite(remainingSeconds)) {
+    return 'No Limit';
+  }
+  const safeSeconds = Math.max(0, Math.ceil(remainingSeconds));
+  return formatTime(safeSeconds);
+}
+
+/**
  * Connects game state to DOM HUD, allocation interface, control buttons, and overlays.
  */
 export class UI {
@@ -73,6 +87,10 @@ export class UI {
     this.levelScoreEl = document.getElementById('hud-level-score');
     this.defendedEl = document.getElementById('hud-defended');
     this.timerEl = document.getElementById('hud-timer');
+    this.remainingTimeEl = document.getElementById('hud-remaining-time');
+    this.activeNodesEl = document.getElementById('hud-active-nodes');
+    this.threatsEl = document.getElementById('hud-threats');
+    this.objectiveEl = document.getElementById('hud-objective');
     this.integrityEl = document.getElementById('hud-integrity');
     this.resourcesEl = document.getElementById('hud-resources');
     this.resourcesBarEl = document.getElementById('hud-resources-bar');
@@ -126,13 +144,33 @@ export class UI {
   }
 
   /**
-   * Update only the timer display without rebuilding overlays.
+   * Update elapsed and remaining countdown timers without rebuilding overlays.
+   * @param {number} elapsedSeconds
+   * @param {number | null} [remainingSeconds=null]
+   */
+  updateTimers(elapsedSeconds, remainingSeconds = null) {
+    if (this.timerEl) {
+      this.timerEl.textContent = formatTime(elapsedSeconds);
+    }
+    if (this.remainingTimeEl) {
+      if (remainingSeconds === null || remainingSeconds === undefined || !Number.isFinite(remainingSeconds)) {
+        this.remainingTimeEl.textContent = 'No Limit';
+        this.remainingTimeEl.dataset.urgency = 'muted';
+      } else {
+        const ceilSeconds = Math.max(0, Math.ceil(remainingSeconds));
+        this.remainingTimeEl.textContent = formatRemainingTime(remainingSeconds);
+        this.remainingTimeEl.dataset.urgency =
+          ceilSeconds <= 10 ? 'danger' : ceilSeconds <= 25 ? 'warning' : 'normal';
+      }
+    }
+  }
+
+  /**
+   * Backward-compatible alias updating elapsed timer readout.
    * @param {number} seconds
    */
   updateTimer(seconds) {
-    if (this.timerEl) {
-      this.timerEl.textContent = formatTime(seconds);
-    }
+    this.updateTimers(seconds, null);
   }
 
   /**
@@ -149,6 +187,11 @@ export class UI {
     resources,
     maxResources = 100,
     timerSeconds = 0,
+    remainingSeconds = null,
+    activeNodesCount = 0,
+    totalNodesCount = 0,
+    incomingThreats = null,
+    objectiveProgress = null,
     level,
     totalLevels = 3,
     levelName,
@@ -157,6 +200,7 @@ export class UI {
     selectedNode = null,
     selectedFirewall = null,
     awaitingWaveLaunch = false,
+    gameOverReason = null,
     status,
   }) {
     if (this.titleEl && title) {
@@ -171,7 +215,31 @@ export class UI {
     if (this.defendedEl) {
       this.defendedEl.textContent = String(defendedAttacks);
     }
-    this.updateTimer(timerSeconds);
+    this.updateTimers(timerSeconds, remainingSeconds);
+
+    if (this.activeNodesEl) {
+      this.activeNodesEl.textContent = `${activeNodesCount} / ${totalNodesCount}`;
+      this.activeNodesEl.dataset.degraded = activeNodesCount < totalNodesCount ? 'true' : 'false';
+    }
+
+    if (this.threatsEl && incomingThreats) {
+      const { active = 0, total = 0 } = incomingThreats;
+      this.threatsEl.textContent = total > 0 ? `${total} (${active} live)` : '0';
+      this.threatsEl.dataset.active = active > 0 ? 'true' : 'false';
+    }
+
+    if (this.objectiveEl && objectiveProgress) {
+      if (status === GAME_STATES.LEVEL_COMPLETE || status === GAME_STATES.VICTORY) {
+        this.objectiveEl.textContent = `Secured (${objectiveProgress.totalThreats}/${objectiveProgress.totalThreats})`;
+      } else if (status === GAME_STATES.GAME_OVER) {
+        this.objectiveEl.textContent =
+          gameOverReason === 'timer_expired' ? 'Timeout' : 'Breached';
+      } else if (objectiveProgress.awaitingLaunch) {
+        this.objectiveEl.textContent = `Prep · 0/${objectiveProgress.totalThreats}`;
+      } else {
+        this.objectiveEl.textContent = `W${objectiveProgress.currentWave}/${objectiveProgress.totalWaves} · ${objectiveProgress.clearedThreats}/${objectiveProgress.totalThreats}`;
+      }
+    }
 
     if (this.integrityEl) {
       this.integrityEl.textContent = `${integrity}%`;
@@ -230,7 +298,7 @@ export class UI {
       this.restartBtnEl.disabled = status === GAME_STATES.MENU;
     }
 
-    this.renderOverlay(status, { level, score, levelScore, scoreBreakdown });
+    this.renderOverlay(status, { level, score, levelScore, scoreBreakdown, gameOverReason });
   }
 
   /**
@@ -320,7 +388,9 @@ export class UI {
 
     const template = STATE_OVERLAY_COPY[state];
     if (!template) {
-      this.overlayEl.replaceChildren();
+      if (this.overlayEl.childElementCount > 0) {
+        this.overlayEl.replaceChildren();
+      }
       return;
     }
 
@@ -332,7 +402,10 @@ export class UI {
     heading.textContent = template.heading;
 
     const message = document.createElement('p');
-    message.textContent = template.message;
+    message.textContent =
+      state === GAME_STATES.GAME_OVER && scoreSummary.gameOverReason === 'timer_expired'
+        ? 'Containment timer expired before all cyber threats were neutralized.'
+        : template.message;
 
     card.append(heading, message);
 

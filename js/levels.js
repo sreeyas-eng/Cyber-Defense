@@ -153,6 +153,7 @@ export const LEVELS = Object.freeze([
     maxResources: 125,
     coreIntegrity: 100,
     difficultyMultiplier: 1.0,
+    timeLimitSeconds: null,
     threatConfig: {
       availableThreats: ['basic'],
       speedMultiplier: 0.9,
@@ -197,6 +198,7 @@ export const LEVELS = Object.freeze([
     maxResources: 180,
     coreIntegrity: 100,
     difficultyMultiplier: 1.25,
+    timeLimitSeconds: 80,
     threatConfig: {
       availableThreats: ['basic', 'fast'],
       speedMultiplier: 1.1,
@@ -274,6 +276,7 @@ export const LEVELS = Object.freeze([
     maxResources: 240,
     coreIntegrity: 100,
     difficultyMultiplier: 1.5,
+    timeLimitSeconds: 68,
     threatConfig: {
       availableThreats: ['basic', 'fast', 'heavy'],
       speedMultiplier: 1.2,

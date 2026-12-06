@@ -138,6 +138,31 @@ body {
   white-space: nowrap;
 }
 
+.metric-sub[data-urgency="muted"] {
+  color: var(--text-muted);
+}
+
+.metric-sub[data-urgency="normal"] {
+  color: var(--accent-cyan);
+}
+
+.metric-sub[data-urgency="warning"] {
+  color: var(--accent-amber);
+}
+
+.metric-sub[data-urgency="danger"] {
+  color: var(--accent-danger);
+  text-shadow: 0 0 8px rgba(255, 59, 92, 0.45);
+}
+
+#hud-active-nodes[data-degraded="true"] {
+  color: var(--accent-amber);
+}
+
+#hud-threats[data-active="true"] {
+  color: var(--accent-danger);
+}
+
 .metric-value-row {
   display: flex;
   align-items: center;
