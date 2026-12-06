@@ -9,6 +9,7 @@ import { EnemyManager } from './enemies.js';
 import { BlockerManager } from './blockers.js';
 import { LevelManager } from './levels.js';
 import { SCORE_RULES, ScoreManager } from './scoring.js';
+import { GameTimer } from './timer.js';
 import { UI } from './ui.js';
 
 export { GAME_STATES, GameStateManager } from './state.js';
@@ -73,17 +74,17 @@ export class Game {
       levelCount: this.levelManager.getLevelCount(),
       eventBus: this.eventBus,
     });
+    this.timer = new GameTimer({ eventBus: this.eventBus });
     this.ui = new UI({ eventBus: this.eventBus });
 
     this.difficulty = this.config.defaultDifficulty;
+    this.gameOverReason = null;
 
     this.running = false;
     this.rafId = null;
     this.lastTimestamp = null;
     this.deltaTime = 0;
     this.elapsedTime = 0;
-    this.playTime = 0;
-    this._lastTimerSecond = -1;
     this.frameCount = 0;
     this.feedback = null;
 
@@ -114,8 +115,17 @@ export class Game {
 
     this._unsubscribers.push(
       this.eventBus.on('state:changed', ({ to }) => {
-        if (to !== GAME_STATES.PLAYING) {
+        if (to === GAME_STATES.PLAYING) {
+          this.timer.start();
+        } else if (to === GAME_STATES.PAUSED) {
+          this.timer.pause();
           this.clearCanvasHover();
+        } else {
+          this.timer.stop();
+          this.clearCanvasHover();
+          if (to !== GAME_STATES.MENU) {
+            this.enemyManager.stopSpawning();
+          }
         }
         this.syncUI();
       }),
@@ -147,6 +157,16 @@ export class Game {
       this.eventBus.on('input:deselectNode', () => this.deselectCurrentNode()),
       this.eventBus.on('input:increaseAllocation', () => this.allocateFirewallToSelectedNode()),
       this.eventBus.on('input:decreaseAllocation', () => this.decreaseFirewallAllocation()),
+      this.eventBus.on('threat:spawned', () => {
+        if (this.stateManager.is(GAME_STATES.PLAYING)) {
+          this.syncUI();
+        }
+      }),
+      this.eventBus.on('threat:removed', () => {
+        if (this.stateManager.is(GAME_STATES.PLAYING)) {
+          this.syncUI();
+        }
+      }),
       this.eventBus.on('threat:neutralized', ({ threat }) => this.handleThreatNeutralized(threat)),
       this.eventBus.on('threat:collision', (payload) => this.handleThreatCollision(payload)),
       this.eventBus.on('threat:reachedNode', ({ threat, node }) =>
@@ -211,16 +231,19 @@ export class Game {
     this.blockerManager.loadForLevel(level.blockerConfig, this.network);
 
     this.difficulty = this.config.defaultDifficulty;
+    this.gameOverReason = null;
     this.deltaTime = 0;
     this.elapsedTime = 0;
-    this.playTime = 0;
-    this._lastTimerSecond = 0;
     this.frameCount = 0;
     this.feedback = null;
     this.lastTimestamp = null;
     this.ui.clearFeedback();
 
     const targetState = toMenu ? GAME_STATES.MENU : GAME_STATES.PLAYING;
+    this.timer.resetRun({
+      timeLimit: level.timeLimitSeconds ?? null,
+      startRunning: targetState === GAME_STATES.PLAYING,
+    });
     this.stateManager.reset(targetState);
 
     this.eventBus.emit('game:reset', { level, state: targetState });
@@ -295,6 +318,12 @@ export class Game {
     if (!this.stateManager.is(GAME_STATES.PLAYING)) {
       return false;
     }
+    if (this.player.integrity <= 0 || !this.network.hasAliveCriticalNodes()) {
+      return this.triggerGameOver('critical_nodes_destroyed');
+    }
+
+    this.enemyManager.stopSpawning();
+    this.timer.stop();
 
     const level = this.levelManager.getCurrentLevel();
     const completionBonus = this.scoreManager.awardLevelCompletion(level.id, {
@@ -332,9 +361,10 @@ export class Game {
 
     const next = this.levelManager.nextLevel();
     if (!next) {
-      return this.setState(GAME_STATES.VICTORY);
+      return this.triggerVictory();
     }
 
+    this.gameOverReason = null;
     this.player.configureForLevel({
       startingResources: next.startingResources,
       maxResources: next.maxResources ?? next.startingResources,
@@ -346,16 +376,27 @@ export class Game {
     this.enemyManager.loadWaves(next.waves, next.threatConfig);
     this.blockerManager.loadForLevel(next.blockerConfig, this.network);
     this.player.setScore(this.scoreManager.getTotalScore());
+    this.timer.configureLevel({
+      timeLimit: next.timeLimitSeconds ?? null,
+      startRunning: true,
+    });
 
     return this.setState(GAME_STATES.PLAYING, { level: next.id });
   }
 
   /**
    * Transition to GAME_OVER from active play.
+   * @param {'integrity_lost' | 'critical_nodes_destroyed' | 'timer_expired'} [reason='integrity_lost']
    * @returns {boolean}
    */
-  triggerGameOver() {
-    return this.setState(GAME_STATES.GAME_OVER);
+  triggerGameOver(reason = 'integrity_lost') {
+    if (!this.stateManager.canTransition(GAME_STATES.GAME_OVER)) {
+      return false;
+    }
+    this.gameOverReason = reason;
+    this.enemyManager.stopSpawning();
+    this.timer.stop();
+    return this.setState(GAME_STATES.GAME_OVER, { reason });
   }
 
   /**
@@ -363,6 +404,11 @@ export class Game {
    * @returns {boolean}
    */
   triggerVictory() {
+    if (!this.stateManager.canTransition(GAME_STATES.VICTORY)) {
+      return false;
+    }
+    this.enemyManager.stopSpawning();
+    this.timer.stop();
     return this.setState(GAME_STATES.VICTORY);
   }
 
@@ -861,8 +907,10 @@ export class Game {
     threat.deactivate('core');
     this.syncUI();
 
-    if (this.player.integrity <= 0 || (node && node.isDestroyed())) {
-      this.triggerGameOver();
+    if (this.player.integrity <= 0 || this.network.areAllCriticalNodesDestroyed()) {
+      this.triggerGameOver(
+        this.network.areAllCriticalNodesDestroyed() ? 'critical_nodes_destroyed' : 'integrity_lost'
+      );
     }
   }
 
@@ -892,6 +940,9 @@ export class Game {
       ? this.firewallManager.getByNodeId(selectedNode.id) || null
       : null;
 
+    const activeNodesCount = this.network.nodes.filter((node) => !node.isDestroyed()).length;
+    const totalNodesCount = this.network.nodes.length;
+
     this.ui.update({
       title: this.config.title,
       score: this.scoreManager.getTotalScore(),
@@ -901,7 +952,12 @@ export class Game {
       integrity: this.player.integrity,
       resources: this.player.resources,
       maxResources: this.player.maxResources,
-      timerSeconds: this.playTime,
+      timerSeconds: this.timer.getElapsedTime(),
+      remainingSeconds: this.timer.getRemainingTime(),
+      activeNodesCount,
+      totalNodesCount,
+      incomingThreats: this.enemyManager.getIncomingThreatCount(),
+      objectiveProgress: this.enemyManager.getObjectiveProgress(),
       level: level.id,
       totalLevels: this.levelManager.getLevelCount(),
       levelName: level.name,
@@ -910,6 +966,7 @@ export class Game {
       selectedNode,
       selectedFirewall,
       awaitingWaveLaunch: this.enemyManager.isAwaitingLaunch(),
+      gameOverReason: this.gameOverReason,
       status: this.getState(),
     });
   }
@@ -998,11 +1055,9 @@ export class Game {
       return;
     }
 
-    this.playTime += deltaTime;
-    const wholeSecond = Math.floor(this.playTime);
-    if (wholeSecond !== this._lastTimerSecond) {
-      this._lastTimerSecond = wholeSecond;
-      this.ui.updateTimer(wholeSecond);
+    const timerResult = this.timer.update(deltaTime);
+    if (timerResult.tickChanged) {
+      this.ui.updateTimers(this.timer.getElapsedTime(), this.timer.getRemainingTime());
     }
 
     const networkAlertExpired = this.network.update(deltaTime);
@@ -1014,12 +1069,24 @@ export class Game {
       this.syncUI();
     }
 
-    if (
-      this.stateManager.is(GAME_STATES.PLAYING) &&
-      this.player.integrity > 0 &&
-      this.enemyManager.areAllWavesCleared()
-    ) {
+    if (!this.stateManager.is(GAME_STATES.PLAYING)) {
+      return;
+    }
+
+    if (this.player.integrity <= 0 || this.network.areAllCriticalNodesDestroyed()) {
+      this.triggerGameOver(
+        this.network.areAllCriticalNodesDestroyed() ? 'critical_nodes_destroyed' : 'integrity_lost'
+      );
+      return;
+    }
+
+    if (this.enemyManager.areAllWavesCleared() && this.network.hasAliveCriticalNodes()) {
       this.completeLevel();
+      return;
+    }
+
+    if (timerResult.expired || this.timer.isExpired()) {
+      this.triggerGameOver('timer_expired');
     }
   }
 

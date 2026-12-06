@@ -58,6 +58,7 @@ export class NetworkNode {
     health,
     baseDefense = 0,
     radius,
+    critical,
     protected: isProtected = false,
     underAttack = false,
     state,
@@ -67,6 +68,7 @@ export class NetworkNode {
     this.x = x;
     this.y = y;
     this.type = type;
+    this.critical = Boolean(critical ?? type === NODE_TYPES.CORE);
     this.shape = shape || (type === NODE_TYPES.ENTRY ? NODE_SHAPES.CIRCLE : NODE_SHAPES.HEXAGON);
     this.radius = radius ?? NODE_RADIUS_BY_TYPE[type] ?? 17;
 
@@ -452,6 +454,37 @@ export class Network {
    */
   getCoreNodes() {
     return this.nodes.filter((node) => node.type === NODE_TYPES.CORE);
+  }
+
+  /**
+   * Return all critical network nodes required for sector survival.
+   * Falls back to core nodes if none are explicitly tagged critical.
+   * @returns {NetworkNode[]}
+   */
+  getCriticalNodes() {
+    const marked = this.nodes.filter((node) => node.critical);
+    return marked.length > 0 ? marked : this.getCoreNodes();
+  }
+
+  /**
+   * Check whether at least one critical network node remains operational.
+   * @returns {boolean}
+   */
+  hasAliveCriticalNodes() {
+    const critical = this.getCriticalNodes();
+    if (critical.length === 0) {
+      return this.nodes.some((node) => !node.isDestroyed());
+    }
+    return critical.some((node) => !node.isDestroyed());
+  }
+
+  /**
+   * Check whether every required critical node has been destroyed.
+   * @returns {boolean}
+   */
+  areAllCriticalNodesDestroyed() {
+    const critical = this.getCriticalNodes();
+    return critical.length > 0 && critical.every((node) => node.isDestroyed());
   }
 
   /**

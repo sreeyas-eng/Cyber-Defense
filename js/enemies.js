@@ -398,6 +398,7 @@ export class EnemyManager {
     this.waveDelayTimer = 0;
     this.spawnCounter = 0;
     this.awaitingLaunch = false;
+    this.spawningStopped = false;
 
     this.levelConfig = {
       speedMultiplier: 1,
@@ -425,6 +426,7 @@ export class EnemyManager {
     this.waveDelayTimer = 0;
     this.spawnCounter = 0;
     this.awaitingLaunch = false;
+    this.spawningStopped = false;
   }
 
   /**
@@ -468,8 +470,17 @@ export class EnemyManager {
       return false;
     }
     this.awaitingLaunch = false;
+    this.spawningStopped = false;
     this.spawnTimer = 0.2;
     return true;
+  }
+
+  /**
+   * Halt wave spawning immediately upon level completion, victory, or game over.
+   */
+  stopSpawning() {
+    this.spawningStopped = true;
+    this.awaitingLaunch = false;
   }
 
   /**
@@ -719,7 +730,12 @@ export class EnemyManager {
    * @param {import('./network.js').Network | null} network
    */
   updateWaveSpawning(dt, network) {
-    if (!network || this.awaitingLaunch || this.waveIndex >= this.waves.length) {
+    if (
+      !network ||
+      this.spawningStopped ||
+      this.awaitingLaunch ||
+      this.waveIndex >= this.waves.length
+    ) {
       return;
     }
 

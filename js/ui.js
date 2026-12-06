@@ -9,7 +9,7 @@ const STATE_OVERLAY_COPY = Object.freeze({
   },
   [GAME_STATES.PAUSED]: {
     heading: 'SIMULATION PAUSED',
-    message: 'Network defense operations are suspended.',
+    message: 'Network defense operations and timers are suspended.',
     actions: [
       { label: 'Resume', action: 'ui:resume', primary: true },
       { label: 'Restart', action: 'ui:reset', primary: false },
@@ -18,25 +18,26 @@ const STATE_OVERLAY_COPY = Object.freeze({
   },
   [GAME_STATES.LEVEL_COMPLETE]: {
     heading: 'SECTOR SECURED',
-    message: 'All threat waves in this sector have been neutralized.',
+    message: 'All threat waves neutralized while critical network nodes survived.',
     actions: [
-      { label: 'Next Sector', action: 'ui:nextLevel', primary: true },
+      { label: 'Continue', action: 'ui:nextLevel', primary: true },
+      { label: 'Restart', action: 'ui:reset', primary: false },
       { label: 'Main Menu', action: 'ui:menu', primary: false },
     ],
   },
   [GAME_STATES.GAME_OVER]: {
-    heading: 'CORE COMPROMISED',
-    message: 'Network integrity dropped to zero. Reinitialize defenses to try again.',
+    heading: 'GAME OVER',
+    message: 'Network integrity dropped to zero. Restart defenses to try again.',
     actions: [
-      { label: 'Retry', action: 'ui:reset', primary: true },
+      { label: 'Restart', action: 'ui:reset', primary: true },
       { label: 'Main Menu', action: 'ui:menu', primary: false },
     ],
   },
   [GAME_STATES.VICTORY]: {
-    heading: 'NETWORK SECURED',
-    message: 'All three sectors defended successfully. Systems are operating normally.',
+    heading: 'VICTORY — NETWORK SECURED',
+    message: 'All three sectors defended successfully with critical nodes intact.',
     actions: [
-      { label: 'Play Again', action: 'ui:reset', primary: true },
+      { label: 'Restart', action: 'ui:reset', primary: true },
       { label: 'Main Menu', action: 'ui:menu', primary: false },
     ],
   },
@@ -402,10 +403,18 @@ export class UI {
     heading.textContent = template.heading;
 
     const message = document.createElement('p');
-    message.textContent =
-      state === GAME_STATES.GAME_OVER && scoreSummary.gameOverReason === 'timer_expired'
-        ? 'Containment timer expired before all cyber threats were neutralized.'
-        : template.message;
+    if (state === GAME_STATES.GAME_OVER && scoreSummary.gameOverReason === 'timer_expired') {
+      message.textContent = 'Containment timer expired before all cyber threats were neutralized.';
+    } else if (
+      state === GAME_STATES.GAME_OVER &&
+      scoreSummary.gameOverReason === 'critical_nodes_destroyed'
+    ) {
+      message.textContent = 'All critical network nodes were destroyed. Restart to defend again.';
+    } else if (state === GAME_STATES.LEVEL_COMPLETE && scoreSummary.level) {
+      message.textContent = `Sector ${scoreSummary.level} cleared with critical nodes intact. Continue to the next sector.`;
+    } else {
+      message.textContent = template.message;
+    }
 
     card.append(heading, message);
 
