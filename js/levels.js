@@ -90,6 +90,7 @@ export const LEVELS = Object.freeze([
     coreIntegrity: 100,
     difficultyMultiplier: 1.0,
     threatConfig: {
+      availableThreats: ['basic'],
       speedMultiplier: 0.9,
       healthMultiplier: 1.0,
       attackMultiplier: 1.0,
@@ -116,8 +117,8 @@ export const LEVELS = Object.freeze([
       ],
     }),
     waves: [
-      { wave: 1, threatType: 'malware', count: 4, interval: 1.9, entryNodeId: 'l1-entry-1' },
-      { wave: 2, threatType: 'ddos', count: 5, interval: 1.4, entryNodeId: 'l1-entry-1', delay: 2.5 },
+      { wave: 1, threatType: 'basic', count: 4, interval: 1.9, entryNodeId: 'l1-entry-1' },
+      { wave: 2, threatType: 'basic', count: 5, interval: 1.5, entryNodeId: 'l1-entry-1', delay: 2.5 },
     ],
   },
   {
@@ -129,9 +130,10 @@ export const LEVELS = Object.freeze([
     coreIntegrity: 100,
     difficultyMultiplier: 1.25,
     threatConfig: {
-      speedMultiplier: 1.15,
-      healthMultiplier: 1.15,
-      attackMultiplier: 1.15,
+      availableThreats: ['basic', 'fast'],
+      speedMultiplier: 1.1,
+      healthMultiplier: 1.1,
+      attackMultiplier: 1.1,
       maxActiveThreats: 14,
       initialDelay: 1.4,
       waveDelay: 2.2,
@@ -158,9 +160,9 @@ export const LEVELS = Object.freeze([
       ],
     }),
     waves: [
-      { wave: 1, threatType: 'malware', count: 5, interval: 1.5 },
-      { wave: 2, threatType: 'worm', count: 5, interval: 1.4, delay: 2.2 },
-      { wave: 3, threatType: 'ddos', count: 8, interval: 1.0, delay: 2.0 },
+      { wave: 1, threatType: 'basic', count: 5, interval: 1.5 },
+      { wave: 2, threatType: 'fast', count: 6, interval: 1.2, delay: 2.2 },
+      { wave: 3, threatTypes: ['basic', 'fast'], count: 8, interval: 1.1, delay: 2.0 },
     ],
   },
   {
@@ -172,9 +174,10 @@ export const LEVELS = Object.freeze([
     coreIntegrity: 100,
     difficultyMultiplier: 1.5,
     threatConfig: {
-      speedMultiplier: 1.25,
-      healthMultiplier: 1.3,
-      attackMultiplier: 1.25,
+      availableThreats: ['basic', 'fast', 'heavy'],
+      speedMultiplier: 1.2,
+      healthMultiplier: 1.25,
+      attackMultiplier: 1.2,
       maxActiveThreats: 18,
       initialDelay: 1.2,
       waveDelay: 2.0,
@@ -205,10 +208,10 @@ export const LEVELS = Object.freeze([
       ],
     }),
     waves: [
-      { wave: 1, threatType: 'worm', count: 6, interval: 1.3 },
-      { wave: 2, threatType: 'ddos', count: 9, interval: 0.9, delay: 2.0 },
-      { wave: 3, threatType: 'ransomware', count: 4, interval: 1.6, delay: 2.2 },
-      { wave: 4, threatType: 'ransomware', count: 6, interval: 1.3, delay: 2.2 },
+      { wave: 1, threatType: 'basic', count: 6, interval: 1.3 },
+      { wave: 2, threatType: 'fast', count: 8, interval: 0.95, delay: 2.0 },
+      { wave: 3, threatType: 'heavy', count: 4, interval: 1.8, delay: 2.2 },
+      { wave: 4, threatTypes: ['fast', 'heavy', 'basic'], count: 8, interval: 1.2, delay: 2.2 },
     ],
   },
 ]);

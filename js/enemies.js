@@ -1,50 +1,66 @@
 import { COLORS, createId, entitiesCollide } from './utils.js';
-import { drawGlowEffect, drawNodeHealthBar } from './renderer.js';
+import { drawGlowEffect, drawNodeHealthBar, drawPolygonPath } from './renderer.js';
 
 export const THREAT_TYPES = Object.freeze({
-  MALWARE: 'malware',
-  DDOS: 'ddos',
-  WORM: 'worm',
-  RANSOMWARE: 'ransomware',
+  BASIC: 'basic',
+  FAST: 'fast',
+  HEAVY: 'heavy',
+  // Legacy aliases mapped onto the three core threat categories
+  MALWARE: 'basic',
+  DDOS: 'fast',
+  WORM: 'fast',
+  RANSOMWARE: 'heavy',
 });
 
 /**
- * Threat presets displayed in distinct red and orange cyber threat hues.
+ * Normalize legacy or category threat names into canonical threat types.
+ * @param {string} type
+ * @returns {'basic' | 'fast' | 'heavy'}
+ */
+export function normalizeThreatType(type) {
+  if (type === 'fast' || type === 'ddos' || type === 'worm') {
+    return THREAT_TYPES.FAST;
+  }
+  if (type === 'heavy' || type === 'ransomware') {
+    return THREAT_TYPES.HEAVY;
+  }
+  return THREAT_TYPES.BASIC;
+}
+
+/**
+ * Threat category definitions with independent speed, health, damage, and visual traits.
  */
 export const THREAT_PRESETS = Object.freeze({
-  [THREAT_TYPES.MALWARE]: Object.freeze({
+  [THREAT_TYPES.BASIC]: Object.freeze({
+    category: 'BASIC ATTACK',
     speed: 65,
     maxHealth: 40,
-    attackStrength: 10,
+    attackStrength: 8,
     reward: 15,
     radius: 8,
-    color: '#ff6b1a',
+    shape: 'diamond',
+    color: '#ff7a1a',
     coreColor: '#fed7aa',
   }),
-  [THREAT_TYPES.DDOS]: Object.freeze({
-    speed: 95,
-    maxHealth: 25,
-    attackStrength: 6,
-    reward: 10,
+  [THREAT_TYPES.FAST]: Object.freeze({
+    category: 'FAST ATTACK',
+    speed: 112,
+    maxHealth: 24,
+    attackStrength: 14,
+    reward: 20,
     radius: 7,
+    shape: 'chevron',
     color: '#ff2e4c',
     coreColor: '#fecdd3',
   }),
-  [THREAT_TYPES.WORM]: Object.freeze({
-    speed: 78,
-    maxHealth: 55,
-    attackStrength: 14,
-    reward: 20,
-    radius: 9,
-    color: '#fb923c',
-    coreColor: '#ffedd5',
-  }),
-  [THREAT_TYPES.RANSOMWARE]: Object.freeze({
-    speed: 48,
-    maxHealth: 110,
-    attackStrength: 22,
-    reward: 35,
+  [THREAT_TYPES.HEAVY]: Object.freeze({
+    category: 'HEAVY ATTACK',
+    speed: 40,
+    maxHealth: 115,
+    attackStrength: 28,
+    reward: 40,
     radius: 11,
+    shape: 'octagon',
     color: '#dc2626',
     coreColor: '#fca5a5',
   }),
@@ -71,8 +87,8 @@ export class CyberThreat {
    * @param {object} [config]
    */
   reset(config = {}) {
-    const type = config.type || THREAT_TYPES.MALWARE;
-    const preset = THREAT_PRESETS[type] || THREAT_PRESETS[THREAT_TYPES.MALWARE];
+    const type = normalizeThreatType(config.type);
+    const preset = THREAT_PRESETS[type] || THREAT_PRESETS[THREAT_TYPES.BASIC];
 
     if (config.id) {
       this.id = config.id;
@@ -81,6 +97,7 @@ export class CyberThreat {
     }
 
     this.type = type;
+    this.category = config.category ?? preset.category;
     this.x = config.x ?? 0;
     this.y = config.y ?? 0;
     this.speed = Math.max(10, config.speed ?? preset.speed);
@@ -90,6 +107,7 @@ export class CyberThreat {
     this.damage = this.attackStrength;
     this.reward = config.reward ?? preset.reward;
     this.radius = config.radius ?? preset.radius;
+    this.shape = config.shape ?? preset.shape;
     this.color = config.color ?? preset.color ?? COLORS.danger;
     this.coreColor = config.coreColor ?? preset.coreColor ?? '#fecdd3';
 
@@ -300,9 +318,12 @@ export class EnemyManager {
     this.enemies = [];
     /** @type {CyberThreat[]} */
     this._pool = [];
+    /** @type {Array<{ x: number, y: number, radius: number, color: string, reward: number, timer: number, duration: number }>} */
+    this.destructionEffects = [];
     this.eventBus = eventBus;
 
     this.waves = [];
+    this.allowedThreatTypes = new Set(Object.values(THREAT_TYPES));
     this.waveIndex = 0;
     this.waveSpawned = 0;
     this.spawnTimer = 0;
@@ -327,7 +348,9 @@ export class EnemyManager {
       this.releaseToPool(threat);
     }
     this.enemies = [];
+    this.destructionEffects = [];
     this.waves = [];
+    this.allowedThreatTypes = new Set(Object.values(THREAT_TYPES));
     this.waveIndex = 0;
     this.waveSpawned = 0;
     this.spawnTimer = 0;
@@ -344,6 +367,10 @@ export class EnemyManager {
   loadWaves(waves = [], threatConfig = {}) {
     this.reset();
     this.waves = Array.isArray(waves) ? waves.map((wave) => ({ ...wave })) : [];
+    const available = Array.isArray(threatConfig.availableThreats) && threatConfig.availableThreats.length > 0
+      ? threatConfig.availableThreats.map((t) => normalizeThreatType(t))
+      : Object.values(THREAT_TYPES);
+    this.allowedThreatTypes = new Set(available);
     this.levelConfig = {
       speedMultiplier: threatConfig.speedMultiplier ?? 1,
       healthMultiplier: threatConfig.healthMultiplier ?? 1,
@@ -452,8 +479,14 @@ export class EnemyManager {
       return null;
     }
 
-    const type = wave.threatType || THREAT_TYPES.MALWARE;
-    const preset = THREAT_PRESETS[type] || THREAT_PRESETS[THREAT_TYPES.MALWARE];
+    const rawType = Array.isArray(wave.threatTypes) && wave.threatTypes.length > 0
+      ? wave.threatTypes[this.spawnCounter % wave.threatTypes.length]
+      : wave.threatType || THREAT_TYPES.BASIC;
+    const normalizedType = normalizeThreatType(rawType);
+    const type = this.allowedThreatTypes.has(normalizedType)
+      ? normalizedType
+      : [...this.allowedThreatTypes][0] || THREAT_TYPES.BASIC;
+    const preset = THREAT_PRESETS[type] || THREAT_PRESETS[THREAT_TYPES.BASIC];
 
     const speed = Math.round((wave.speed ?? preset.speed) * this.levelConfig.speedMultiplier);
     const maxHealth = Math.round((wave.health ?? preset.maxHealth) * this.levelConfig.healthMultiplier);
@@ -484,11 +517,16 @@ export class EnemyManager {
   }
 
   /**
-   * Check whether all configured waves have finished spawning and no threats remain active.
+   * Check whether all configured waves have finished spawning and no threats or destruction effects remain active.
    * @returns {boolean}
    */
   areAllWavesCleared() {
-    return this.waves.length > 0 && this.waveIndex >= this.waves.length && this.enemies.length === 0;
+    return (
+      this.waves.length > 0 &&
+      this.waveIndex >= this.waves.length &&
+      this.enemies.length === 0 &&
+      this.destructionEffects.length === 0
+    );
   }
 
   /**
@@ -503,6 +541,41 @@ export class EnemyManager {
     this.updateThreatMovement(dt, network);
     this.detectNodeCollisions(network);
     this.cleanupInactiveThreats();
+    this.updateDestructionEffects(dt);
+  }
+
+  /**
+   * Advance visual burst animations for destroyed threats.
+   * @param {number} dt
+   */
+  updateDestructionEffects(dt) {
+    if (this.destructionEffects.length === 0) return;
+
+    const remaining = [];
+    for (const effect of this.destructionEffects) {
+      effect.timer = Math.max(0, effect.timer - dt);
+      if (effect.timer > 0) {
+        remaining.push(effect);
+      }
+    }
+    this.destructionEffects = remaining;
+  }
+
+  /**
+   * Spawn a short-lived visual burst where a threat was destroyed by firewall defense.
+   * @param {CyberThreat} threat
+   */
+  spawnDestructionEffect(threat) {
+    if (!threat) return;
+    this.destructionEffects.push({
+      x: threat.x,
+      y: threat.y,
+      radius: threat.radius,
+      color: threat.color || COLORS.cyan,
+      reward: threat.reward || 0,
+      timer: 0.45,
+      duration: 0.45,
+    });
   }
 
   /**
@@ -640,6 +713,9 @@ export class EnemyManager {
       if (threat.isAlive()) {
         active.push(threat);
       } else {
+        if (threat.neutralized) {
+          this.spawnDestructionEffect(threat);
+        }
         this.releaseToPool(threat);
         if (this.eventBus) {
           this.eventBus.emit('threat:removed', { threat });
@@ -650,12 +726,12 @@ export class EnemyManager {
   }
 
   /**
-   * Render all active cyber threats as glowing red or orange digital objects.
+   * Render all active cyber threats with distinct per-category visuals and destruction bursts.
    * @param {CanvasRenderingContext2D} ctx
    * @param {number} [elapsedTime=0]
    */
   render(ctx, elapsedTime = 0) {
-    if (!ctx || this.enemies.length === 0) return;
+    if (!ctx) return;
 
     const pulse = 0.5 + 0.5 * Math.sin(elapsedTime * 5.5);
     ctx.save();
@@ -664,9 +740,11 @@ export class EnemyManager {
       if (!threat.isAlive()) continue;
 
       const glowColor =
-        threat.color === '#ff6b1a' || threat.color === '#fb923c'
-          ? 'rgba(255, 115, 29, 0.45)'
-          : 'rgba(255, 46, 76, 0.48)';
+        threat.type === THREAT_TYPES.BASIC
+          ? 'rgba(255, 122, 26, 0.46)'
+          : threat.type === THREAT_TYPES.HEAVY
+            ? 'rgba(220, 38, 38, 0.52)'
+            : 'rgba(255, 46, 76, 0.48)';
 
       drawGlowEffect(
         ctx,
@@ -678,43 +756,141 @@ export class EnemyManager {
         'rgba(255, 46, 76, 0)'
       );
 
-      // Directional digital diamond/chevron packet
-      ctx.save();
-      ctx.translate(threat.x, threat.y);
-      ctx.rotate(threat.angle);
-
-      const r = threat.radius;
-      ctx.beginPath();
-      ctx.moveTo(r * 1.25, 0);
-      ctx.lineTo(-r * 0.55, -r * 0.85);
-      ctx.lineTo(-r * 0.25, 0);
-      ctx.lineTo(-r * 0.55, r * 0.85);
-      ctx.closePath();
-
-      ctx.fillStyle = threat.color || COLORS.danger;
-      ctx.fill();
-      ctx.lineWidth = 1.5;
-      ctx.strokeStyle = `rgba(255, 224, 210, ${(0.58 + pulse * 0.38).toFixed(2)})`;
-      ctx.stroke();
-
-      // Inner bright core pixel
-      ctx.beginPath();
-      ctx.arc(0, 0, Math.max(2, r * 0.28), 0, Math.PI * 2);
-      ctx.fillStyle = threat.coreColor || '#fecdd3';
-      ctx.fill();
-
-      ctx.restore();
+      this.renderThreatSymbol(ctx, threat, pulse);
 
       // Mini health bar above damaged threats
       if (threat.health < threat.maxHealth) {
         drawNodeHealthBar(ctx, threat.x, threat.y - threat.radius - 10, threat.health, threat.maxHealth, {
-          width: 24,
+          width: threat.type === THREAT_TYPES.HEAVY ? 30 : 24,
           height: 3,
           fillColor: threat.color || COLORS.danger,
         });
       }
     }
 
+    this.renderDestructionEffects(ctx);
     ctx.restore();
+  }
+
+  /**
+   * Draw category-specific geometry and symbols for BASIC, FAST, and HEAVY threats.
+   * @param {CanvasRenderingContext2D} ctx
+   * @param {CyberThreat} threat
+   * @param {number} pulse
+   */
+  renderThreatSymbol(ctx, threat, pulse) {
+    const r = threat.radius;
+    ctx.save();
+    ctx.translate(threat.x, threat.y);
+    ctx.rotate(threat.angle);
+
+    if (threat.shape === 'octagon') {
+      // HEAVY ATTACK: armored octagon hull + inner cross emblem
+      drawPolygonPath(ctx, 0, 0, r, 8, Math.PI / 8);
+      ctx.fillStyle = threat.color;
+      ctx.fill();
+      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = `rgba(254, 202, 202, ${(0.65 + pulse * 0.35).toFixed(2)})`;
+      ctx.stroke();
+
+      const mark = r * 0.45;
+      ctx.strokeStyle = threat.coreColor;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(-mark, -mark);
+      ctx.lineTo(mark, mark);
+      ctx.moveTo(mark, -mark);
+      ctx.lineTo(-mark, mark);
+      ctx.stroke();
+    } else if (threat.shape === 'chevron') {
+      // FAST ATTACK: sleek dart chevron + trailing speed wake lines
+      ctx.strokeStyle = 'rgba(255, 46, 76, 0.55)';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.9, -r * 0.45);
+      ctx.lineTo(-r * 1.65, -r * 0.45);
+      ctx.moveTo(-r * 0.9, r * 0.45);
+      ctx.lineTo(-r * 1.65, r * 0.45);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(r * 1.35, 0);
+      ctx.lineTo(-r * 0.65, -r * 0.85);
+      ctx.lineTo(-r * 0.25, 0);
+      ctx.lineTo(-r * 0.65, r * 0.85);
+      ctx.closePath();
+      ctx.fillStyle = threat.color;
+      ctx.fill();
+      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = `rgba(255, 224, 210, ${(0.6 + pulse * 0.35).toFixed(2)})`;
+      ctx.stroke();
+    } else {
+      // BASIC ATTACK: balanced orange diamond + inner square core
+      drawPolygonPath(ctx, 0, 0, r * 1.05, 4, 0);
+      ctx.fillStyle = threat.color;
+      ctx.fill();
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = `rgba(255, 237, 213, ${(0.58 + pulse * 0.38).toFixed(2)})`;
+      ctx.stroke();
+
+      const coreSize = Math.max(3, r * 0.48);
+      ctx.fillStyle = threat.coreColor;
+      ctx.fillRect(-coreSize / 2, -coreSize / 2, coreSize, coreSize);
+    }
+
+    ctx.restore();
+  }
+
+  /**
+   * Render shockwave rings and digital sparks when threats are destroyed.
+   * @param {CanvasRenderingContext2D} ctx
+   */
+  renderDestructionEffects(ctx) {
+    if (this.destructionEffects.length === 0) return;
+
+    for (const effect of this.destructionEffects) {
+      const progress = 1 - Math.min(1, effect.timer / effect.duration);
+      const alpha = Math.max(0, 1 - progress);
+      const ringRadius = effect.radius + progress * 22;
+
+      ctx.save();
+      drawGlowEffect(
+        ctx,
+        effect.x,
+        effect.y,
+        1,
+        ringRadius + 6,
+        `rgba(0, 229, 255, ${(0.4 * alpha).toFixed(2)})`,
+        'rgba(0, 229, 255, 0)'
+      );
+
+      // Expanding neutralization shockwave
+      ctx.beginPath();
+      ctx.arc(effect.x, effect.y, ringRadius, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(0, 229, 255, ${(0.85 * alpha).toFixed(2)})`;
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+
+      // Radiating digital sparks
+      const sparkCount = 6;
+      ctx.fillStyle = `rgba(254, 215, 170, ${alpha.toFixed(2)})`;
+      for (let i = 0; i < sparkCount; i += 1) {
+        const angle = (i * Math.PI * 2) / sparkCount + progress * 0.6;
+        const dist = effect.radius * 0.6 + progress * 20;
+        const sx = effect.x + Math.cos(angle) * dist;
+        const sy = effect.y + Math.sin(angle) * dist;
+        ctx.fillRect(sx - 1.5, sy - 1.5, 3, 3);
+      }
+
+      // Floating reward indicator
+      if (effect.reward > 0) {
+        ctx.font = '700 11px ui-monospace, "Cascadia Code", Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = `rgba(103, 232, 249, ${alpha.toFixed(2)})`;
+        ctx.fillText(`+${effect.reward}`, effect.x, effect.y - 10 - progress * 14);
+      }
+
+      ctx.restore();
+    }
   }
 }
