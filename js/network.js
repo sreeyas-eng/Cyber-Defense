@@ -415,6 +415,8 @@ export class Network {
     this.nodeMap = new Map();
     /** @type {Array<[string, string]>} */
     this.links = [];
+    this._linkStyle = { outerColor: '', innerColor: '', pulseProgress: -1 };
+    this._criticalCounts = { total: 0, alive: 0 };
   }
 
   /**
@@ -479,6 +481,43 @@ export class Network {
   getCriticalNodes() {
     const marked = this.nodes.filter((node) => node.critical);
     return marked.length > 0 ? marked : this.getCoreNodes();
+  }
+
+  /**
+   * Compute total and operational critical node counts without allocating arrays per frame.
+   * @returns {{ total: number, alive: number }}
+   */
+  getCriticalNodeCounts() {
+    let total = 0;
+    let alive = 0;
+    let hasMarked = false;
+
+    for (let i = 0; i < this.nodes.length; i += 1) {
+      const node = this.nodes[i];
+      if (node.critical) {
+        hasMarked = true;
+        total += 1;
+        if (!node.isDestroyed()) {
+          alive += 1;
+        }
+      }
+    }
+
+    if (!hasMarked) {
+      for (let i = 0; i < this.nodes.length; i += 1) {
+        const node = this.nodes[i];
+        if (node.type === NODE_TYPES.CORE) {
+          total += 1;
+          if (!node.isDestroyed()) {
+            alive += 1;
+          }
+        }
+      }
+    }
+
+    this._criticalCounts.total = total;
+    this._criticalCounts.alive = alive;
+    return this._criticalCounts;
   }
 
   /**
@@ -751,14 +790,14 @@ export class Network {
    */
   update(dt) {
     let alertExpired = false;
+    const animStep = dt > 0 ? 1 - Math.exp(-11 * dt) : 0;
 
     // Tick node timers and ensure destroyed nodes never remain selected or hovered.
     for (const node of this.nodes) {
       const targetHover = node.hovered && !node.isDestroyed() ? 1 : 0;
       const targetSelect = node.selected && !node.isDestroyed() ? 1 : 0;
-      const step = Math.min(1, dt * 11);
-      node.hoverAnim += (targetHover - node.hoverAnim) * step;
-      node.selectionAnim += (targetSelect - node.selectionAnim) * step;
+      node.hoverAnim += (targetHover - node.hoverAnim) * animStep;
+      node.selectionAnim += (targetSelect - node.selectionAnim) * animStep;
 
       if (node.invalidFlashTimer > 0) {
         node.invalidFlashTimer = Math.max(0, node.invalidFlashTimer - dt);
@@ -797,6 +836,7 @@ export class Network {
     ctx.save();
 
     // Render connections between nodes
+    const linkStyle = this._linkStyle;
     for (let i = 0; i < this.links.length; i += 1) {
       const [fromId, toId] = this.links[i];
       const from = this.getNodeById(fromId);
@@ -804,13 +844,11 @@ export class Network {
       if (!from || !to) continue;
 
       const linkBroken = from.isDestroyed() || to.isDestroyed();
-      const pulseProgress = linkBroken ? -1 : (elapsedTime * 0.42 + i * 0.21) % 1;
+      linkStyle.outerColor = linkBroken ? 'rgba(255, 59, 92, 0.14)' : 'rgba(37, 99, 235, 0.28)';
+      linkStyle.innerColor = linkBroken ? 'rgba(100, 116, 139, 0.4)' : 'rgba(0, 229, 255, 0.72)';
+      linkStyle.pulseProgress = linkBroken ? -1 : (elapsedTime * 0.42 + i * 0.21) % 1;
 
-      drawGlowingConnection(ctx, from.x, from.y, to.x, to.y, {
-        outerColor: linkBroken ? 'rgba(255, 59, 92, 0.14)' : 'rgba(37, 99, 235, 0.28)',
-        innerColor: linkBroken ? 'rgba(100, 116, 139, 0.4)' : 'rgba(0, 229, 255, 0.72)',
-        pulseProgress,
-      });
+      drawGlowingConnection(ctx, from.x, from.y, to.x, to.y, linkStyle);
     }
 
     // Render nodes (hover/selected nodes drawn cleanly with state visuals, health bars, labels)

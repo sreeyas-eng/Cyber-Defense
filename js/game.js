@@ -1,4 +1,4 @@
-import { COLORS } from './utils.js';
+import { COLORS, clamp } from './utils.js';
 import {
   createBackgroundLayer,
   drawBackgroundAmbient,
@@ -63,6 +63,10 @@ export class Game {
       },
     };
 
+    this.logicalWidth = this.config.canvas.width;
+    this.logicalHeight = this.config.canvas.height;
+    this.canvasScale = 1;
+
     this.eventBus = new EventBus();
     this.stateManager = new GameStateManager({
       initialState: this.config.initialState,
@@ -71,6 +75,8 @@ export class Game {
     this.inputManager = new InputEventManager({
       canvas: this.canvas,
       eventBus: this.eventBus,
+      logicalWidth: this.logicalWidth,
+      logicalHeight: this.logicalHeight,
     });
 
     this.player = new Player({ initialScore: this.config.initialScore });
@@ -104,21 +110,140 @@ export class Game {
 
     this._boundLoop = this.loop.bind(this);
     this._unsubscribers = [];
+    this._resizeAbortController = null;
+    this._resizeObserver = null;
+    this._resizeRafId = null;
+    this._objectiveCache = {
+      currentWave: 0,
+      totalWaves: 0,
+      clearedThreats: 0,
+      totalThreats: 0,
+      remainingThreats: 0,
+      awaitingLaunch: false,
+    };
+    this._trainingBanner = { tag: '', text: '', tone: 'cyan' };
   }
 
   /**
-   * Configure Canvas dimensions and acquire its 2D rendering context.
+   * Configure logical Canvas dimensions, acquire its 2D context, and bind responsive resize handlers.
    */
   initCanvas() {
-    this.canvas.width = this.config.canvas.width;
-    this.canvas.height = this.config.canvas.height;
+    this.logicalWidth = this.config.canvas.width;
+    this.logicalHeight = this.config.canvas.height;
+    this.canvas.dataset.logicalWidth = String(this.logicalWidth);
+    this.canvas.dataset.logicalHeight = String(this.logicalHeight);
+    this.inputManager.setLogicalSize(this.logicalWidth, this.logicalHeight);
 
     const ctx = this.canvas.getContext('2d');
     if (!ctx) {
       throw new Error('Failed to acquire 2D rendering context for #game-canvas.');
     }
     this.ctx = ctx;
-    this.backgroundLayer = createBackgroundLayer(this.canvas.width, this.canvas.height);
+    this.resizeCanvas({ forceBackgroundRebuild: true });
+    this.bindResizeListeners();
+  }
+
+  /**
+   * Scale Canvas backing buffer for crisp rendering across laptop/desktop DPIs while
+   * preserving exact 16:9 proportions and logical game coordinates.
+   * @param {object} [options]
+   * @param {boolean} [options.forceBackgroundRebuild=false]
+   */
+  resizeCanvas({ forceBackgroundRebuild = false } = {}) {
+    if (!this.canvas || !this.ctx) return;
+
+    const wrapper = this.canvas.parentElement || this.canvas;
+    const rect = wrapper.getBoundingClientRect ? wrapper.getBoundingClientRect() : null;
+    const displayWidth = Math.max(1, rect?.width || this.canvas.clientWidth || this.logicalWidth);
+    const dpr = typeof window !== 'undefined' ? clamp(window.devicePixelRatio || 1, 1, 2) : 1;
+    const targetScale = clamp((displayWidth * dpr) / this.logicalWidth, 1, 2);
+
+    const targetPixelWidth = Math.round(this.logicalWidth * targetScale);
+    const targetPixelHeight = Math.round(this.logicalHeight * targetScale);
+    const sizeChanged =
+      this.canvas.width !== targetPixelWidth || this.canvas.height !== targetPixelHeight;
+
+    if (sizeChanged) {
+      this.canvas.width = targetPixelWidth;
+      this.canvas.height = targetPixelHeight;
+    }
+
+    this.canvasScale = targetPixelWidth / this.logicalWidth;
+    this.ctx.setTransform(this.canvasScale, 0, 0, targetPixelHeight / this.logicalHeight, 0, 0);
+
+    if (forceBackgroundRebuild || sizeChanged || !this.backgroundLayer) {
+      this.backgroundLayer = createBackgroundLayer(
+        targetPixelWidth,
+        targetPixelHeight,
+        this.logicalWidth,
+        this.logicalHeight
+      );
+    }
+
+    if (sizeChanged && !this.running) {
+      this.render();
+    }
+  }
+
+  /**
+   * Attach debounced window/container resize and tab-visibility listeners.
+   */
+  bindResizeListeners() {
+    this.unbindResizeListeners();
+
+    const scheduleResize = () => {
+      if (this._resizeRafId !== null || typeof requestAnimationFrame !== 'function') {
+        return;
+      }
+      this._resizeRafId = requestAnimationFrame(() => {
+        this._resizeRafId = null;
+        this.resizeCanvas();
+      });
+    };
+
+    if (typeof AbortController !== 'undefined') {
+      this._resizeAbortController = new AbortController();
+      const { signal } = this._resizeAbortController;
+
+      if (typeof window !== 'undefined') {
+        window.addEventListener('resize', scheduleResize, { signal, passive: true });
+      }
+      if (typeof document !== 'undefined') {
+        document.addEventListener(
+          'visibilitychange',
+          () => {
+            if (document.visibilityState === 'visible') {
+              this.lastTimestamp = null;
+              scheduleResize();
+            }
+          },
+          { signal }
+        );
+      }
+    }
+
+    if (typeof ResizeObserver !== 'undefined' && this.canvas?.parentElement) {
+      this._resizeObserver = new ResizeObserver(() => scheduleResize());
+      this._resizeObserver.observe(this.canvas.parentElement);
+    }
+  }
+
+  /**
+   * Remove resize and visibility listeners cleanly on teardown.
+   */
+  unbindResizeListeners() {
+    if (this._resizeRafId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this._resizeRafId);
+      this._resizeRafId = null;
+    }
+    if (this._resizeObserver) {
+      this._resizeObserver.disconnect();
+      this._resizeObserver = null;
+    }
+    if (this._resizeAbortController) {
+      this._resizeAbortController.abort();
+      this._resizeAbortController = null;
+    }
   }
 
   /**
@@ -1317,10 +1442,11 @@ export class Game {
   }
 
   /**
-   * Tear down loop, DOM event listeners, and internal EventBus subscribers.
+   * Tear down loop, resize observers, DOM event listeners, and internal EventBus subscribers.
    */
   destroy() {
     this.stop();
+    this.unbindResizeListeners();
     this.inputManager.destroy();
     this.audioManager.destroy();
     this.ui.destroy();
@@ -1330,11 +1456,12 @@ export class Game {
 
   /**
    * Main animation frame callback computing delta time and separating update/render.
+   * Clears rafId before rescheduling to guarantee at most one active animation frame loop.
    * @param {number} timestamp
    */
   loop(timestamp) {
+    this.rafId = null;
     if (!this.running) {
-      this.rafId = null;
       return;
     }
 
@@ -1349,7 +1476,7 @@ export class Game {
     this.update(this.deltaTime);
     this.render();
 
-    if (this.running) {
+    if (this.running && this.rafId === null) {
       this.rafId = requestAnimationFrame(this._boundLoop);
     }
   }
@@ -1419,35 +1546,39 @@ export class Game {
    * Render cached cyber background, network topology, subsystems, and status overlay.
    */
   render() {
-    const { ctx, canvas } = this;
+    const { ctx, canvas, logicalWidth, logicalHeight } = this;
     if (!ctx) return;
 
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const scaleX = logicalWidth > 0 ? canvas.width / logicalWidth : 1;
+    const scaleY = logicalHeight > 0 ? canvas.height / logicalHeight : 1;
+    ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
+    ctx.clearRect(0, 0, logicalWidth, logicalHeight);
 
     if (this.backgroundLayer) {
-      ctx.drawImage(this.backgroundLayer, 0, 0);
+      ctx.drawImage(this.backgroundLayer, 0, 0, logicalWidth, logicalHeight);
     } else {
       ctx.fillStyle = COLORS.background;
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillRect(0, 0, logicalWidth, logicalHeight);
       this.drawGrid();
     }
 
-    drawBackgroundAmbient(ctx, canvas.width, canvas.height, this.elapsedTime);
+    drawBackgroundAmbient(ctx, logicalWidth, logicalHeight, this.elapsedTime);
 
     this.network.render(ctx, this.elapsedTime);
     this.firewallManager.render(ctx, this.elapsedTime, this.network);
     this.blockerManager.render(ctx, this.elapsedTime);
     this.enemyManager.render(ctx, this.elapsedTime);
 
-    drawLevelTransition(ctx, canvas.width, canvas.height, this.levelTransition);
-    drawEndStateCanvasEffect(ctx, canvas.width, canvas.height, this.getState(), this.elapsedTime);
+    drawLevelTransition(ctx, logicalWidth, logicalHeight, this.levelTransition);
+    drawEndStateCanvasEffect(ctx, logicalWidth, logicalHeight, this.getState(), this.elapsedTime);
     this.renderStatusBanner(ctx);
-    drawTrainingBanner(ctx, canvas.width, this.getTrainingBanner());
-    drawFeedbackBanner(ctx, canvas.width, canvas.height, this.feedback);
+    drawTrainingBanner(ctx, logicalWidth, this.getTrainingBanner());
+    drawFeedbackBanner(ctx, logicalWidth, logicalHeight, this.feedback);
   }
 
   /**
    * Build step-by-step training guidance for Level 1 or live objective banners for later sectors.
+   * Reuses an internal banner object to avoid per-frame allocations during rendering.
    * Returns null when the introduction overlay is active or outside PLAYING state.
    * @returns {{ tag: string, text: string, tone: 'cyan' | 'amber' } | null}
    */
@@ -1457,6 +1588,8 @@ export class Game {
       return null;
     }
 
+    const banner = this._trainingBanner;
+
     if (level.id === 1) {
       const selectedNode = this.network.getSelectedNode();
       const hasFirewall = this.firewallManager.firewalls.length > 0;
@@ -1464,81 +1597,72 @@ export class Game {
 
       if (awaitingLaunch) {
         if (!selectedNode && !hasFirewall) {
-          return {
-            tag: 'TRAINING 1/3',
-            text: 'Click any node (e.g. Switch-01 or Relay-N) or press ← / → to select it.',
-            tone: 'cyan',
-          };
+          banner.tag = 'TRAINING 1/3';
+          banner.text = 'Click any node (e.g. Switch-01 or Relay-N) or press ← / → to select it.';
+          banner.tone = 'cyan';
+          return banner;
         }
         if (selectedNode && !hasFirewall) {
-          return {
-            tag: 'TRAINING 2/3',
-            text: `Click "+ Allocate (25)" below (or press F) to shield ${selectedNode.label}.`,
-            tone: 'cyan',
-          };
+          banner.tag = 'TRAINING 2/3';
+          banner.text = `Click "+ Allocate (25)" below (or press F) to shield ${selectedNode.label}.`;
+          banner.tone = 'cyan';
+          return banner;
         }
-        return {
-          tag: 'TRAINING 3/3',
-          text: 'Shields reduce damage & fire beams! Press "Launch Wave" (or Space) when ready.',
-          tone: 'amber',
-        };
+        banner.tag = 'TRAINING 3/3';
+        banner.text = 'Shields reduce damage & fire beams! Press "Launch Wave" (or Space) when ready.';
+        banner.tone = 'amber';
+        return banner;
       }
 
-      const obj = this.enemyManager.getObjectiveProgress();
-      return {
-        tag: 'OBJECTIVE',
-        text: `Protect Core-Vault against Basic Threats (${obj.clearedThreats}/${obj.totalThreats} cleared · Wave ${obj.currentWave}/${obj.totalWaves})`,
-        tone: 'cyan',
-      };
+      const obj = this.enemyManager.getObjectiveProgress(this._objectiveCache);
+      banner.tag = 'OBJECTIVE';
+      banner.text = `Protect Core-Vault against Basic Threats (${obj.clearedThreats}/${obj.totalThreats} cleared · Wave ${obj.currentWave}/${obj.totalWaves})`;
+      banner.tone = 'cyan';
+      return banner;
     }
 
-    const obj = this.enemyManager.getObjectiveProgress();
+    const obj = this.enemyManager.getObjectiveProgress(this._objectiveCache);
     const remaining = this.timer.getRemainingTime();
     const lowTime = remaining !== null && remaining <= 20;
 
     if (level.id === 2) {
-      return {
-        tag: 'LEVEL 2 OBJECTIVE',
-        text: `Contain simultaneous Fast & Heavy attacks (${obj.clearedThreats}/${obj.totalThreats} cleared · Wave ${obj.currentWave}/${obj.totalWaves}) · Redistribute (-/+)`,
-        tone: lowTime ? 'amber' : 'cyan',
-      };
+      banner.tag = 'LEVEL 2 OBJECTIVE';
+      banner.text = `Contain simultaneous Fast & Heavy attacks (${obj.clearedThreats}/${obj.totalThreats} cleared · Wave ${obj.currentWave}/${obj.totalWaves}) · Redistribute (-/+)`;
+      banner.tone = lowTime ? 'amber' : 'cyan';
+      return banner;
     }
 
-    const criticalNodes = this.network.getCriticalNodes();
-    const aliveCritical = criticalNodes.filter((node) => !node.isDestroyed()).length;
     if (level.id === 3) {
+      const criticalCounts = this.network.getCriticalNodeCounts();
       if (this.enemyManager.isFinalWaveActive()) {
-        return {
-          tag: 'FINAL WAVE',
-          text: `Repel Final Assault (${obj.clearedThreats}/${obj.totalThreats} cleared) · Critical Nodes: ${aliveCritical}/${criticalNodes.length}`,
-          tone: 'amber',
-        };
+        banner.tag = 'FINAL WAVE';
+        banner.text = `Repel Final Assault (${obj.clearedThreats}/${obj.totalThreats} cleared) · Critical Nodes: ${criticalCounts.alive}/${criticalCounts.total}`;
+        banner.tone = 'amber';
+        return banner;
       }
-      return {
-        tag: 'FINAL OBJECTIVE',
-        text: `Protect Critical Nodes (${aliveCritical}/${criticalNodes.length}) · Wave ${obj.currentWave}/${obj.totalWaves} (${obj.clearedThreats}/${obj.totalThreats} threats)`,
-        tone: lowTime ? 'amber' : 'cyan',
-      };
+      banner.tag = 'FINAL OBJECTIVE';
+      banner.text = `Protect Critical Nodes (${criticalCounts.alive}/${criticalCounts.total}) · Wave ${obj.currentWave}/${obj.totalWaves} (${obj.clearedThreats}/${obj.totalThreats} threats)`;
+      banner.tone = lowTime ? 'amber' : 'cyan';
+      return banner;
     }
 
-    return {
-      tag: `LEVEL ${level.id} OBJECTIVE`,
-      text: `Protect ${level.name} (${obj.clearedThreats}/${obj.totalThreats} cleared · Wave ${obj.currentWave}/${obj.totalWaves})`,
-      tone: lowTime ? 'amber' : 'cyan',
-    };
+    banner.tag = `LEVEL ${level.id} OBJECTIVE`;
+    banner.text = `Protect ${level.name} (${obj.clearedThreats}/${obj.totalThreats} cleared · Wave ${obj.currentWave}/${obj.totalWaves})`;
+    banner.tone = lowTime ? 'amber' : 'cyan';
+    return banner;
   }
 
   /**
    * Render subtle tactical background grid lines using reusable renderer helper.
    */
   drawGrid() {
-    const { ctx, canvas } = this;
+    const { ctx, logicalWidth, logicalHeight } = this;
     if (!ctx) return;
-    drawBackgroundGrid(ctx, canvas.width, canvas.height);
+    drawBackgroundGrid(ctx, logicalWidth, logicalHeight);
   }
 
   /**
-   * Render subtle engine status and loop telemetry on the Canvas.
+   * Render subtle engine status and loop telemetry on the Canvas with bounded non-overlapping zones.
    * @param {CanvasRenderingContext2D} ctx
    */
   renderStatusBanner(ctx) {
@@ -1553,6 +1677,11 @@ export class Game {
       ? ` // BLOCKERS: ${this.blockerManager.getActiveBlockers().length}`
       : '';
 
+    const inspectedNode = this.network.getSelectedNode() || this.network.getHoveredNode();
+    const hasRightBadge = Boolean(inspectedNode && state === GAME_STATES.PLAYING);
+    const leftMaxWidth = hasRightBadge ? this.logicalWidth * 0.52 : this.logicalWidth - 76;
+    const rightMaxWidth = this.logicalWidth * 0.39;
+
     ctx.save();
     ctx.fillStyle = COLORS.muted;
     ctx.font = '600 13px ui-monospace, "Cascadia Code", Consolas, monospace';
@@ -1560,7 +1689,8 @@ export class Game {
     ctx.fillText(
       `${this.config.title.toUpperCase()} // SECTOR ${level.id}: ${level.name.toUpperCase()} // ${state}${phaseTag}${blockerTag}`,
       44,
-      38
+      38,
+      leftMaxWidth
     );
 
     ctx.beginPath();
@@ -1568,16 +1698,16 @@ export class Game {
     ctx.fillStyle = `rgba(0, 229, 255, ${(0.35 + pulse * 0.65).toFixed(2)})`;
     ctx.fill();
 
-    const inspectedNode = this.network.getSelectedNode() || this.network.getHoveredNode();
-    if (inspectedNode && state === GAME_STATES.PLAYING) {
+    if (hasRightBadge && inspectedNode) {
       const nodeState = inspectedNode.getState().replace('_', ' ').toUpperCase();
       const prefix = inspectedNode.selected ? 'SELECTED' : 'TARGET';
       ctx.fillStyle = COLORS.cyan;
       ctx.textAlign = 'right';
       ctx.fillText(
         `${prefix}: ${inspectedNode.label} [${nodeState} | HP ${inspectedNode.health}/${inspectedNode.maxHealth} | DEF ${inspectedNode.getDefenseValue()}]`,
-        this.canvas.width - 32,
-        38
+        this.logicalWidth - 32,
+        38,
+        rightMaxWidth
       );
     }
 

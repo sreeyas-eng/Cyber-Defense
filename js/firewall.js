@@ -70,6 +70,7 @@ export class Firewall {
     this.level = Math.max(1, Math.min(FIREWALL_CONFIG.maxLevel, level));
     this.investedUnits =
       FIREWALL_CONFIG.deployCost + (this.level - 1) * FIREWALL_CONFIG.upgradeCost;
+    this._beam = { fromX: 0, fromY: 0, toX: 0, toY: 0 };
     this.activeBeam = null;
     this.syncStats();
   }
@@ -298,9 +299,10 @@ export class FirewallManager {
       return;
     }
 
-    const activeThreats = enemyManager.getActiveThreats();
+    const activeThreats = enemyManager.enemies;
 
-    for (const firewall of this.firewalls) {
+    for (let f = 0; f < this.firewalls.length; f += 1) {
+      const firewall = this.firewalls[f];
       const node = network.getNodeById(firewall.nodeId);
       if (!node || node.isDestroyed()) {
         firewall.activeBeam = null;
@@ -311,8 +313,9 @@ export class FirewallManager {
       let closestThreat = null;
       let closestDistance = Infinity;
 
-      for (const threat of activeThreats) {
-        if (!threat.isAlive()) continue;
+      for (let t = 0; t < activeThreats.length; t += 1) {
+        const threat = activeThreats[t];
+        if (!threat || !threat.isAlive()) continue;
         const dist = distance(node.x, node.y, threat.x, threat.y);
         if (dist <= firewall.range && dist < closestDistance) {
           closestDistance = dist;
@@ -325,12 +328,11 @@ export class FirewallManager {
         continue;
       }
 
-      firewall.activeBeam = {
-        fromX: node.x,
-        fromY: node.y,
-        toX: closestThreat.x,
-        toY: closestThreat.y,
-      };
+      firewall._beam.fromX = node.x;
+      firewall._beam.fromY = node.y;
+      firewall._beam.toX = closestThreat.x;
+      firewall._beam.toY = closestThreat.y;
+      firewall.activeBeam = firewall._beam;
 
       const neutralized = closestThreat.takeDamage(firewall.dps * dt);
       if (neutralized && this.eventBus) {

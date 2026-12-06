@@ -38,22 +38,25 @@ body {
 }
 
 body {
+  min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: clamp(8px, 1.8vw, 18px);
+  padding: clamp(6px, 1.4vw, 16px);
 }
 
 #game-container {
   width: 100%;
-  max-width: min(1280px, max(320px, calc((100vh - 220px) * (16 / 9))));
+  max-width: min(100%, 1320px, max(520px, calc((100vh - 255px) * (16 / 9))));
+  max-width: min(100%, 1320px, max(520px, calc((100dvh - 255px) * (16 / 9))));
   display: flex;
   flex-direction: column;
   gap: 10px;
   background: linear-gradient(180deg, rgba(10, 22, 48, 0.94) 0%, rgba(4, 10, 24, 0.97) 100%);
   border: 1px solid var(--border-accent);
   border-radius: 10px;
-  padding: clamp(8px, 1.4vw, 14px);
+  padding: clamp(8px, 1.3vw, 14px);
   box-shadow:
     0 22px 54px rgba(0, 0, 0, 0.72),
     0 0 30px rgba(0, 229, 255, 0.08);
@@ -228,6 +231,7 @@ body {
   position: relative;
   width: 100%;
   aspect-ratio: 16 / 9;
+  flex-shrink: 0;
   background-color: #040814;
   border: 1px solid var(--border-accent);
   border-radius: 8px;
@@ -241,6 +245,7 @@ body {
   display: block;
   width: 100%;
   height: 100%;
+  touch-action: manipulation;
 }
 
 #ui-overlay {
@@ -299,6 +304,8 @@ body {
   width: min(100%, 490px);
   max-height: 100%;
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(56, 189, 248, 0.45) rgba(4, 10, 24, 0.6);
   background: linear-gradient(180deg, rgba(10, 22, 46, 0.94) 0%, rgba(5, 11, 26, 0.96) 100%);
   border: 1px solid var(--border-strong);
   border-radius: 10px;
@@ -734,7 +741,7 @@ body {
 /* Bottom Allocation & Control Panel */
 #control-panel {
   display: grid;
-  grid-template-columns: minmax(320px, 1.2fr) minmax(280px, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
   align-items: stretch;
   gap: 12px 16px;
   padding: 10px 14px;
@@ -748,6 +755,7 @@ body {
   flex-direction: column;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
   padding: 8px 12px;
   background-color: var(--bg-panel-blue);
   border: 1px solid rgba(56, 189, 248, 0.22);
@@ -766,6 +774,8 @@ body {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
+  flex: 1 1 190px;
 }
 
 .alloc-node-name {
@@ -784,6 +794,7 @@ body {
   flex-direction: column;
   align-items: flex-end;
   gap: 4px;
+  max-width: 100%;
 }
 
 .alloc-chip {
@@ -794,7 +805,10 @@ body {
   border: 1px solid rgba(56, 189, 248, 0.22);
   border-radius: 5px;
   padding: 2px 8px;
+  max-width: 100%;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .alloc-chip-remaining {
@@ -905,7 +919,8 @@ body {
 
 .shortcut-hints {
   display: block;
-  margin-top: 3px;
+  margin-top: 4px;
+  line-height: 1.75;
   color: var(--text-primary);
 }
 
@@ -947,6 +962,7 @@ kbd {
 
 .btn-audio {
   padding: 4px 9px;
+  min-height: 28px;
   font-family: var(--font-mono);
   font-size: 0.72rem;
   min-width: 78px;
@@ -994,7 +1010,12 @@ kbd {
 /* Shared Cyber Buttons */
 .btn {
   cursor: pointer;
-  padding: 9px 18px;
+  touch-action: manipulation;
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 16px;
   border-radius: 6px;
   border: 1px solid var(--accent-cyan);
   background: linear-gradient(180deg, rgba(0, 229, 255, 0.22) 0%, rgba(37, 99, 235, 0.2) 100%);
@@ -1069,7 +1090,76 @@ kbd {
   box-shadow: 0 0 14px rgba(34, 197, 94, 0.35);
 }
 
-/* Responsive Breakpoints */
+/* Responsive Breakpoints (Laptop & Shorter Desktop Viewports) */
+@media (max-height: 860px), (max-width: 1200px) {
+  #game-container {
+    gap: 8px;
+    padding: 8px 10px;
+  }
+
+  #game-hud {
+    padding: 7px 12px;
+    gap: 7px 12px;
+  }
+
+  .hud-stats {
+    gap: 6px 8px;
+  }
+
+  .hud-metric {
+    padding: 3px 8px;
+    min-width: 68px;
+  }
+
+  .metric-label {
+    font-size: 0.62rem;
+  }
+
+  #control-panel {
+    padding: 8px 12px;
+    gap: 8px 12px;
+  }
+
+  .allocation-panel {
+    padding: 7px 10px;
+    gap: 6px;
+  }
+
+  #ui-overlay {
+    padding: clamp(8px, 1.8vw, 14px);
+  }
+
+  .overlay-card {
+    padding: clamp(12px, 1.8vw, 18px) clamp(14px, 2.4vw, 22px);
+  }
+
+  .overlay-card h2 {
+    margin-bottom: 6px;
+  }
+
+  .overlay-card p {
+    margin-bottom: 12px;
+  }
+
+  .intro-objective,
+  .intro-highlights,
+  .overlay-score-summary,
+  .level-select-grid,
+  .victory-rating-banner,
+  .victory-stats-grid {
+    margin-bottom: 10px;
+  }
+
+  .level-card {
+    padding: 9px 11px;
+    gap: 6px;
+  }
+
+  .intro-highlights li {
+    padding: 5px 8px;
+  }
+}
+
 @media (max-width: 960px) {
   #game-container {
     max-width: 100%;

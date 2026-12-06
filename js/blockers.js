@@ -312,18 +312,21 @@ export class MovingBlocker {
     }
 
     // Tangential deflection direction biases threats laterally around the moving patrol lane
-    const tangentA = { x: -ny, y: nx };
-    const tangentB = { x: ny, y: -nx };
-    const blockerDotA = tangentA.x * this.vx + tangentA.y * this.vy;
-    const chosenTangent = blockerDotA >= 0 ? tangentA : tangentB;
+    const tAx = -ny;
+    const tAy = nx;
+    const tBx = ny;
+    const tBy = -nx;
+    const useTangentA = tAx * this.vx + tAy * this.vy >= 0;
+    const tangentX = useTangentA ? tAx : tBx;
+    const tangentY = useTangentA ? tAy : tBy;
 
     const minSeparation = this.radius + (threat.radius ?? 8) + 3;
     const pushX = clamp(this.x + nx * minSeparation, this.safeBounds.minX, this.safeBounds.maxX);
     const pushY = clamp(this.y + ny * minSeparation, this.safeBounds.minY, this.safeBounds.maxY);
 
     // Blend outward repel with tangential steering so the threat weaves around without getting trapped
-    const steerX = nx * 0.42 + chosenTangent.x * 0.88;
-    const steerY = ny * 0.42 + chosenTangent.y * 0.88;
+    const steerX = nx * 0.42 + tangentX * 0.88;
+    const steerY = ny * 0.42 + tangentY * 0.88;
     const steerLen = Math.hypot(steerX, steerY) || 1;
 
     return {
@@ -353,17 +356,24 @@ export class BlockerManager {
     this.blockers = [];
     /** @type {Array<{ x: number, y: number, targetX: number, targetY: number, timer: number, duration: number }>} */
     this.deflectionEffects = [];
+    /** @type {Array<{ x: number, y: number, targetX: number, targetY: number, timer: number, duration: number }>} */
+    this._effectPool = [];
     this.enabled = false;
     this.eventBus = eventBus;
     this.safeBounds = safeBounds;
   }
 
   /**
-   * Clear all active blockers and transient visual effects.
+   * Clear all active blockers and transient visual effects (recycling effect objects).
    */
   reset() {
-    this.blockers = [];
-    this.deflectionEffects = [];
+    this.blockers.length = 0;
+    for (let i = 0; i < this.deflectionEffects.length; i += 1) {
+      if (this._effectPool.length < 20) {
+        this._effectPool.push(this.deflectionEffects[i]);
+      }
+    }
+    this.deflectionEffects.length = 0;
     this.enabled = false;
   }
 
@@ -461,20 +471,25 @@ export class BlockerManager {
   }
 
   /**
-   * Tick active deflection arc visual effects.
+   * Tick active deflection arc visual effects and recycle expired items in-place.
    * @param {number} dt
    */
   updateDeflectionEffects(dt) {
-    if (this.deflectionEffects.length === 0) return;
+    const effects = this.deflectionEffects;
+    if (effects.length === 0) return;
 
-    const remaining = [];
-    for (const effect of this.deflectionEffects) {
+    let write = 0;
+    for (let i = 0; i < effects.length; i += 1) {
+      const effect = effects[i];
       effect.timer = Math.max(0, effect.timer - dt);
       if (effect.timer > 0) {
-        remaining.push(effect);
+        effects[write] = effect;
+        write += 1;
+      } else if (this._effectPool.length < 20) {
+        this._effectPool.push(effect);
       }
     }
-    this.deflectionEffects = remaining;
+    effects.length = write;
   }
 
   /**
@@ -485,13 +500,15 @@ export class BlockerManager {
   detectThreatInteractions(enemyManager) {
     if (!enemyManager || !this.areBlockersEnabled()) return;
 
-    const threats = enemyManager.getActiveThreats();
-    if (threats.length === 0) return;
+    const threats = enemyManager.enemies;
+    if (!Array.isArray(threats) || threats.length === 0) return;
 
-    for (const blocker of this.blockers) {
+    for (let b = 0; b < this.blockers.length; b += 1) {
+      const blocker = this.blockers[b];
       if (!blocker.enabled) continue;
 
-      for (const threat of threats) {
+      for (let t = 0; t < threats.length; t += 1) {
+        const threat = threats[t];
         if (!threat || !threat.isAlive()) continue;
         if (!blocker.canInteractWithThreat(threat.id)) continue;
 
@@ -503,14 +520,27 @@ export class BlockerManager {
             threat.applyObstruction(redirection, this.safeBounds);
           }
 
-          this.deflectionEffects.push({
-            x: blocker.x,
-            y: blocker.y,
-            targetX: redirection.pushX,
-            targetY: redirection.pushY,
-            timer: 0.35,
+          if (this.deflectionEffects.length >= 20) {
+            const oldest = this.deflectionEffects.shift();
+            if (oldest && this._effectPool.length < 20) {
+              this._effectPool.push(oldest);
+            }
+          }
+          const fx = this._effectPool.pop() || {
+            x: 0,
+            y: 0,
+            targetX: 0,
+            targetY: 0,
+            timer: 0,
             duration: 0.35,
-          });
+          };
+          fx.x = blocker.x;
+          fx.y = blocker.y;
+          fx.targetX = redirection.pushX;
+          fx.targetY = redirection.pushY;
+          fx.timer = 0.35;
+          fx.duration = 0.35;
+          this.deflectionEffects.push(fx);
 
           if (this.eventBus) {
             this.eventBus.emit('blocker:threatInteraction', {

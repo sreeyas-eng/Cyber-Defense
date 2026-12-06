@@ -69,6 +69,7 @@ export const THREAT_PRESETS = Object.freeze({
 const DEFAULT_MAX_ACTIVE_THREATS = 20;
 const MIN_SPAWN_INTERVAL = 0.4;
 const MAX_POOL_SIZE = 32;
+const MAX_DESTRUCTION_EFFECTS = 24;
 
 /**
  * Reusable data structure representing an incoming cyber threat packet.
@@ -85,14 +86,15 @@ export class CyberThreat {
   /**
    * Initialize or re-initialize this threat instance for reuse.
    * @param {object} [config]
+   * @param {boolean} [forceNewId=false]
    */
-  reset(config = {}) {
+  reset(config = {}, forceNewId = false) {
     const type = normalizeThreatType(config.type);
     const preset = THREAT_PRESETS[type] || THREAT_PRESETS[THREAT_TYPES.BASIC];
 
     if (config.id) {
       this.id = config.id;
-    } else if (!this.id || config.assignNewId) {
+    } else if (!this.id || forceNewId || config.assignNewId) {
       this.id = createId('threat');
     }
 
@@ -132,10 +134,18 @@ export class CyberThreat {
     this.redirectVy = 0;
     this.redirectFlashTimer = 0;
     this.safeBounds = null;
-    /** @type {Set<string>} */
-    this.damagedNodes = new Set();
-    /** @type {Map<string, number>} */
-    this.nodeHitTimers = new Map();
+    if (this.damagedNodes) {
+      this.damagedNodes.clear();
+    } else {
+      /** @type {Set<string>} */
+      this.damagedNodes = new Set();
+    }
+    if (this.nodeHitTimers) {
+      this.nodeHitTimers.clear();
+    } else {
+      /** @type {Map<string, number>} */
+      this.nodeHitTimers = new Map();
+    }
   }
 
   /**
@@ -388,6 +398,17 @@ export class EnemyManager {
     this._pool = [];
     /** @type {Array<{ x: number, y: number, radius: number, color: string, reward: number, timer: number, duration: number }>} */
     this.destructionEffects = [];
+    /** @type {Array<{ x: number, y: number, radius: number, color: string, reward: number, timer: number, duration: number }>} */
+    this._effectPool = [];
+    this._threatBarOptions = { width: 24, height: 3, fillColor: COLORS.danger };
+    this._objectiveCache = {
+      currentWave: 0,
+      totalWaves: 0,
+      clearedThreats: 0,
+      totalThreats: 0,
+      remainingThreats: 0,
+      awaitingLaunch: false,
+    };
     this.eventBus = eventBus;
 
     this.waves = [];
@@ -411,14 +432,19 @@ export class EnemyManager {
   }
 
   /**
-   * Clear active threats and reset wave timers (retaining reusable threat pool).
+   * Clear active threats and reset wave timers (retaining reusable threat & effect pools).
    */
   reset() {
-    for (const threat of this.enemies) {
-      this.releaseToPool(threat);
+    for (let i = 0; i < this.enemies.length; i += 1) {
+      this.releaseToPool(this.enemies[i]);
     }
-    this.enemies = [];
-    this.destructionEffects = [];
+    this.enemies.length = 0;
+    for (let i = 0; i < this.destructionEffects.length; i += 1) {
+      if (this._effectPool.length < MAX_DESTRUCTION_EFFECTS) {
+        this._effectPool.push(this.destructionEffects[i]);
+      }
+    }
+    this.destructionEffects.length = 0;
     this.waves = [];
     this.allowedThreatTypes = new Set(Object.values(THREAT_TYPES));
     this.waveIndex = 0;
@@ -504,7 +530,7 @@ export class EnemyManager {
   acquireThreat(config) {
     if (this._pool.length > 0) {
       const reused = this._pool.pop();
-      reused.reset({ ...config, assignNewId: true });
+      reused.reset(config, true);
       return reused;
     }
     return new CyberThreat(config);
@@ -598,6 +624,20 @@ export class EnemyManager {
   }
 
   /**
+   * Count active threats without allocating a temporary array.
+   * @returns {number}
+   */
+  getActiveThreatCount() {
+    let count = 0;
+    for (let i = 0; i < this.enemies.length; i += 1) {
+      if (this.enemies[i].isAlive()) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  /**
    * Return total number of threats configured across all waves in this level.
    * @returns {number}
    */
@@ -626,7 +666,7 @@ export class EnemyManager {
    * @returns {{ active: number, queued: number, total: number }}
    */
   getIncomingThreatCount() {
-    const active = this.getActiveThreats().length;
+    const active = this.getActiveThreatCount();
     const queued = this.getQueuedThreatCount();
     return {
       active,
@@ -637,6 +677,7 @@ export class EnemyManager {
 
   /**
    * Summarize wave and threat-clearance objective progress for the active level.
+   * @param {object | null} [target] - Optional scratch object populated in-place to avoid per-frame allocations.
    * @returns {{
    *   currentWave: number,
    *   totalWaves: number,
@@ -646,22 +687,29 @@ export class EnemyManager {
    *   awaitingLaunch: boolean
    * }}
    */
-  getObjectiveProgress() {
+  getObjectiveProgress(target = null) {
     const totalWaves = this.waves.length;
     const currentWave =
       totalWaves === 0 ? 0 : Math.min(totalWaves, this.waveIndex + 1);
     const totalThreats = this.getTotalWaveThreats();
-    const { total: remainingThreats } = this.getIncomingThreatCount();
+    const remainingThreats = this.getActiveThreatCount() + this.getQueuedThreatCount();
     const clearedThreats = Math.max(0, totalThreats - remainingThreats);
 
-    return {
-      currentWave,
-      totalWaves,
-      clearedThreats,
-      totalThreats,
-      remainingThreats,
-      awaitingLaunch: this.awaitingLaunch,
+    const out = target || {
+      currentWave: 0,
+      totalWaves: 0,
+      clearedThreats: 0,
+      totalThreats: 0,
+      remainingThreats: 0,
+      awaitingLaunch: false,
     };
+    out.currentWave = currentWave;
+    out.totalWaves = totalWaves;
+    out.clearedThreats = clearedThreats;
+    out.totalThreats = totalThreats;
+    out.remainingThreats = remainingThreats;
+    out.awaitingLaunch = this.awaitingLaunch;
+    return out;
   }
 
   /**
@@ -693,37 +741,57 @@ export class EnemyManager {
   }
 
   /**
-   * Advance visual burst animations for destroyed threats.
+   * Advance visual burst animations for destroyed threats and recycle expired effects in-place.
    * @param {number} dt
    */
   updateDestructionEffects(dt) {
-    if (this.destructionEffects.length === 0) return;
+    const effects = this.destructionEffects;
+    if (effects.length === 0) return;
 
-    const remaining = [];
-    for (const effect of this.destructionEffects) {
+    let write = 0;
+    for (let i = 0; i < effects.length; i += 1) {
+      const effect = effects[i];
       effect.timer = Math.max(0, effect.timer - dt);
       if (effect.timer > 0) {
-        remaining.push(effect);
+        effects[write] = effect;
+        write += 1;
+      } else if (this._effectPool.length < MAX_DESTRUCTION_EFFECTS) {
+        this._effectPool.push(effect);
       }
     }
-    this.destructionEffects = remaining;
+    effects.length = write;
   }
 
   /**
-   * Spawn a short-lived visual burst where a threat was destroyed by firewall defense.
+   * Spawn a short-lived pooled visual burst where a threat was destroyed by firewall defense.
    * @param {CyberThreat} threat
    */
   spawnDestructionEffect(threat) {
     if (!threat) return;
-    this.destructionEffects.push({
-      x: threat.x,
-      y: threat.y,
-      radius: threat.radius,
-      color: threat.color || COLORS.cyan,
-      reward: threat.reward || 0,
-      timer: 0.45,
+    if (this.destructionEffects.length >= MAX_DESTRUCTION_EFFECTS) {
+      const recycled = this.destructionEffects.shift();
+      if (recycled && this._effectPool.length < MAX_DESTRUCTION_EFFECTS) {
+        this._effectPool.push(recycled);
+      }
+    }
+
+    const effect = this._effectPool.pop() || {
+      x: 0,
+      y: 0,
+      radius: 0,
+      color: COLORS.cyan,
+      reward: 0,
+      timer: 0,
       duration: 0.45,
-    });
+    };
+    effect.x = threat.x;
+    effect.y = threat.y;
+    effect.radius = threat.radius;
+    effect.color = threat.color || COLORS.cyan;
+    effect.reward = threat.reward || 0;
+    effect.timer = 0.45;
+    effect.duration = 0.45;
+    this.destructionEffects.push(effect);
   }
 
   /**
@@ -824,7 +892,7 @@ export class EnemyManager {
 
   /**
    * Perform efficient radius-based collision detection between active threats and network nodes.
-   * Accounts for different threat and node sizes and skips destroyed/invalid references.
+   * Accounts for different threat and node sizes and skips destroyed/invalid references without array allocations.
    * @param {import('./network.js').Network | null} network
    */
   detectNodeCollisions(network) {
@@ -832,16 +900,16 @@ export class EnemyManager {
       return;
     }
 
-    const targetNodes = network.nodes.filter(
-      (node) => node && !node.isDestroyed() && node.type !== 'entry'
-    );
-    if (targetNodes.length === 0) return;
-
-    for (const threat of this.enemies) {
+    const nodes = network.nodes;
+    for (let i = 0; i < this.enemies.length; i += 1) {
+      const threat = this.enemies[i];
       if (!threat || !threat.isAlive()) continue;
 
-      for (const node of targetNodes) {
-        if (!node || node.isDestroyed() || node.id === threat.spawnNodeId) continue;
+      for (let j = 0; j < nodes.length; j += 1) {
+        const node = nodes[j];
+        if (!node || node.type === 'entry' || node.isDestroyed() || node.id === threat.spawnNodeId) {
+          continue;
+        }
 
         if (entitiesCollide(threat, node)) {
           if (!threat.canDamageNode(node.id)) continue;
@@ -880,15 +948,18 @@ export class EnemyManager {
   }
 
   /**
-   * Remove inactive/neutralized/completed threats and recycle them into the object pool.
+   * Remove inactive/neutralized/completed threats in-place and recycle them into the object pool.
    */
   cleanupInactiveThreats() {
-    if (this.enemies.length === 0) return;
+    const enemies = this.enemies;
+    if (enemies.length === 0) return;
 
-    const active = [];
-    for (const threat of this.enemies) {
+    let write = 0;
+    for (let i = 0; i < enemies.length; i += 1) {
+      const threat = enemies[i];
       if (threat.isAlive()) {
-        active.push(threat);
+        enemies[write] = threat;
+        write += 1;
       } else {
         if (threat.neutralized) {
           this.spawnDestructionEffect(threat);
@@ -899,7 +970,7 @@ export class EnemyManager {
         }
       }
     }
-    this.enemies = active;
+    enemies.length = write;
   }
 
   /**
@@ -947,11 +1018,16 @@ export class EnemyManager {
 
       // Mini health bar above damaged threats
       if (threat.health < threat.maxHealth) {
-        drawNodeHealthBar(ctx, threat.x, threat.y - threat.radius - 10, threat.health, threat.maxHealth, {
-          width: threat.type === THREAT_TYPES.HEAVY ? 30 : 24,
-          height: 3,
-          fillColor: threat.color || COLORS.danger,
-        });
+        this._threatBarOptions.width = threat.type === THREAT_TYPES.HEAVY ? 30 : 24;
+        this._threatBarOptions.fillColor = threat.color || COLORS.danger;
+        drawNodeHealthBar(
+          ctx,
+          threat.x,
+          threat.y - threat.radius - 10,
+          threat.health,
+          threat.maxHealth,
+          this._threatBarOptions
+        );
       }
     }
 

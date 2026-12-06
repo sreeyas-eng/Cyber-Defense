@@ -406,46 +406,51 @@ export function drawNodeHealthBar(
 }
 
 const NODE_STYLE_BY_STATE = Object.freeze({
-  healthy: {
+  healthy: Object.freeze({
     stroke: COLORS.cyan,
     innerStroke: 'rgba(56, 189, 248, 0.6)',
     glow: 'rgba(0, 229, 255, 0.32)',
     fill: '#081328',
     barColor: COLORS.green,
+    barOptions: Object.freeze({ fillColor: COLORS.green }),
     labelColor: COLORS.text,
-  },
-  protected: {
+  }),
+  protected: Object.freeze({
     stroke: COLORS.electricBlueBright,
     innerStroke: 'rgba(0, 229, 255, 0.85)',
     glow: 'rgba(37, 99, 235, 0.48)',
     fill: '#0a1c3d',
     barColor: COLORS.cyan,
+    barOptions: Object.freeze({ fillColor: COLORS.cyan }),
     labelColor: '#bae6fd',
-  },
-  under_attack: {
+  }),
+  under_attack: Object.freeze({
     stroke: COLORS.danger,
     innerStroke: 'rgba(255, 110, 134, 0.85)',
     glow: 'rgba(255, 59, 92, 0.48)',
     fill: '#240b16',
     barColor: COLORS.danger,
+    barOptions: Object.freeze({ fillColor: COLORS.danger }),
     labelColor: '#fecdd3',
-  },
-  damaged: {
+  }),
+  damaged: Object.freeze({
     stroke: COLORS.amber,
     innerStroke: 'rgba(251, 191, 36, 0.65)',
     glow: 'rgba(245, 158, 11, 0.34)',
     fill: '#1f160a',
     barColor: COLORS.amber,
+    barOptions: Object.freeze({ fillColor: COLORS.amber }),
     labelColor: '#fde68a',
-  },
-  destroyed: {
+  }),
+  destroyed: Object.freeze({
     stroke: COLORS.destroyed,
     innerStroke: 'rgba(71, 85, 105, 0.45)',
     glow: 'rgba(71, 85, 105, 0)',
     fill: '#090d16',
     barColor: COLORS.destroyed,
+    barOptions: Object.freeze({ fillColor: COLORS.destroyed }),
     labelColor: '#64748b',
-  },
+  }),
 });
 
 /**
@@ -643,9 +648,7 @@ export function drawNetworkNode(ctx, node, elapsedTime = 0) {
   }
 
   // Visual health bar above the node
-  drawNodeHealthBar(ctx, node.x, node.y - node.radius - 13, node.health, node.maxHealth, {
-    fillColor: palette.barColor,
-  });
+  drawNodeHealthBar(ctx, node.x, node.y - node.radius - 13, node.health, node.maxHealth, palette.barOptions);
 
   // Node label pill below the node
   ctx.font = '600 12px "Segoe UI", Roboto, sans-serif';
@@ -766,6 +769,13 @@ export function drawTrainingBanner(ctx, width, trainingBanner) {
   ctx.restore();
 }
 
+const AMBIENT_BEACONS = Object.freeze([
+  Object.freeze([240, 124]),
+  Object.freeze([1005, 136]),
+  Object.freeze([290, 592]),
+  Object.freeze([970, 582]),
+]);
+
 /**
  * Draw lightweight ambient cyber background animations (soft radar scan band + perimeter node pulses).
  * @param {CanvasRenderingContext2D} ctx
@@ -790,15 +800,10 @@ export function drawBackgroundAmbient(ctx, width, height, elapsedTime) {
   // Subtle corner via-pad breathing lights
   const pulse = 0.35 + 0.35 * Math.sin(elapsedTime * 2.2);
   ctx.fillStyle = `rgba(56, 189, 248, ${pulse.toFixed(2)})`;
-  const beacons = [
-    [240, 124],
-    [1005, 136],
-    [290, 592],
-    [970, 582],
-  ];
-  for (const [bx, by] of beacons) {
+  for (let i = 0; i < AMBIENT_BEACONS.length; i += 1) {
+    const beacon = AMBIENT_BEACONS[i];
     ctx.beginPath();
-    ctx.arc(bx, by, 2.2, 0, Math.PI * 2);
+    ctx.arc(beacon[0], beacon[1], 2.2, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.restore();
@@ -869,20 +874,31 @@ export function drawEndStateCanvasEffect(ctx, width, height, state, elapsedTime)
 
 /**
  * Pre-render static background layers onto an offscreen canvas for fast per-frame blitting.
- * @param {number} width
- * @param {number} height
+ * Supports HiDPI backing dimensions while drawing layout geometry in logical coordinates.
+ * @param {number} pixelWidth
+ * @param {number} pixelHeight
+ * @param {number} [logicalWidth=pixelWidth]
+ * @param {number} [logicalHeight=pixelHeight]
  * @returns {HTMLCanvasElement}
  */
-export function createBackgroundLayer(width, height) {
+export function createBackgroundLayer(
+  pixelWidth,
+  pixelHeight,
+  logicalWidth = pixelWidth,
+  logicalHeight = pixelHeight
+) {
   const layer = document.createElement('canvas');
-  layer.width = width;
-  layer.height = height;
+  layer.width = Math.max(1, Math.round(pixelWidth));
+  layer.height = Math.max(1, Math.round(pixelHeight));
   const ctx = layer.getContext('2d');
   if (ctx) {
-    drawBackgroundBackdrop(ctx, width, height);
-    drawBackgroundGrid(ctx, width, height);
-    drawCircuitPatterns(ctx, width, height);
-    drawDigitalDecorations(ctx, width, height);
+    const scaleX = logicalWidth > 0 ? layer.width / logicalWidth : 1;
+    const scaleY = logicalHeight > 0 ? layer.height / logicalHeight : 1;
+    ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
+    drawBackgroundBackdrop(ctx, logicalWidth, logicalHeight);
+    drawBackgroundGrid(ctx, logicalWidth, logicalHeight);
+    drawCircuitPatterns(ctx, logicalWidth, logicalHeight);
+    drawDigitalDecorations(ctx, logicalWidth, logicalHeight);
   }
   return layer;
 }

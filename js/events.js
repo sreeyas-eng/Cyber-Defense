@@ -86,19 +86,39 @@ export class InputEventManager {
    * @param {EventBus} options.eventBus
    * @param {EventTarget} [options.keyboardTarget=window]
    * @param {number} [options.clickDebounceMs=45]
+   * @param {number} [options.logicalWidth]
+   * @param {number} [options.logicalHeight]
    */
   constructor({
     canvas,
     eventBus,
     keyboardTarget = typeof window !== 'undefined' ? window : null,
     clickDebounceMs = 45,
+    logicalWidth = null,
+    logicalHeight = null,
   }) {
     this.canvas = canvas;
     this.eventBus = eventBus;
     this.keyboardTarget = keyboardTarget;
     this.clickDebounceMs = clickDebounceMs;
+    this.logicalWidth = logicalWidth;
+    this.logicalHeight = logicalHeight;
     this.abortController = null;
     this._lastClickTimestamp = -Infinity;
+  }
+
+  /**
+   * Update logical game-world dimensions used when mapping pointer input from resized Canvas CSS pixels.
+   * @param {number} width
+   * @param {number} height
+   */
+  setLogicalSize(width, height) {
+    if (Number.isFinite(width) && width > 0) {
+      this.logicalWidth = width;
+    }
+    if (Number.isFinite(height) && height > 0) {
+      this.logicalHeight = height;
+    }
   }
 
   /**
@@ -137,8 +157,8 @@ export class InputEventManager {
   }
 
   /**
-   * Convert viewport pointer coordinates into logical Canvas coordinates (0..width, 0..height),
-   * accounting for CSS scaling and element borders.
+   * Convert viewport pointer coordinates into logical Canvas coordinates (0..logicalWidth, 0..logicalHeight),
+   * accounting for CSS scaling, HiDPI backing store, and element borders.
    * @param {PointerEvent} event
    * @returns {{ x: number, y: number } | null}
    */
@@ -150,15 +170,24 @@ export class InputEventManager {
     const clientHeight = this.canvas.clientHeight || rect.height;
     if (clientWidth <= 0 || clientHeight <= 0) return null;
 
+    const targetWidth =
+      this.logicalWidth ||
+      Number(this.canvas.dataset?.logicalWidth) ||
+      this.canvas.width;
+    const targetHeight =
+      this.logicalHeight ||
+      Number(this.canvas.dataset?.logicalHeight) ||
+      this.canvas.height;
+
     const offsetLeft = rect.left + (this.canvas.clientLeft || 0);
     const offsetTop = rect.top + (this.canvas.clientTop || 0);
-    const scaleX = this.canvas.width / clientWidth;
-    const scaleY = this.canvas.height / clientHeight;
+    const scaleX = targetWidth / clientWidth;
+    const scaleY = targetHeight / clientHeight;
 
     const x = (event.clientX - offsetLeft) * scaleX;
     const y = (event.clientY - offsetTop) * scaleY;
 
-    if (x < 0 || y < 0 || x > this.canvas.width || y > this.canvas.height) {
+    if (x < 0 || y < 0 || x > targetWidth || y > targetHeight) {
       return null;
     }
 
