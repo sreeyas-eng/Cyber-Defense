@@ -4,7 +4,7 @@ import { EventBus, InputEventManager } from './events.js';
 import { GAME_STATES, GameStateManager } from './state.js';
 import { Player } from './player.js';
 import { Network, NODE_STATES } from './network.js';
-import { FirewallManager } from './firewall.js';
+import { FIREWALL_CONFIG, FirewallManager } from './firewall.js';
 import { EnemyManager } from './enemies.js';
 import { LevelManager } from './levels.js';
 import { UI } from './ui.js';
@@ -63,7 +63,7 @@ export class Game {
 
     this.player = new Player({ initialScore: this.config.initialScore });
     this.network = new Network();
-    this.firewallManager = new FirewallManager();
+    this.firewallManager = new FirewallManager({ eventBus: this.eventBus });
     this.enemyManager = new EnemyManager({ eventBus: this.eventBus });
     this.levelManager = new LevelManager({ eventBus: this.eventBus });
     this.ui = new UI({ eventBus: this.eventBus });
@@ -116,6 +116,7 @@ export class Game {
       this.eventBus.on('ui:start', () => this.startGame()),
       this.eventBus.on('ui:resume', () => this.resumeGame()),
       this.eventBus.on('ui:pauseToggle', () => this.togglePause()),
+      this.eventBus.on('ui:deployFirewall', () => this.allocateFirewallToSelectedNode()),
       this.eventBus.on('ui:nextLevel', () => this.advanceLevel()),
       this.eventBus.on('ui:reset', () => this.reset({ toMenu: false })),
       this.eventBus.on('ui:menu', () => this.reset({ toMenu: true })),
@@ -135,12 +136,11 @@ export class Game {
       this.eventBus.on('input:selectPrevNode', () => this.selectAdjacentNode(-1)),
       this.eventBus.on('input:selectNodeIndex', ({ index }) => this.selectNodeByIndex(index)),
       this.eventBus.on('input:deselectNode', () => this.deselectCurrentNode()),
-      this.eventBus.on('threat:reachedNode', ({ node }) => {
-        if (node) {
-          node.setUnderAttack(true, 0.75);
-          this.syncUI();
-        }
-      }),
+      this.eventBus.on('input:deployFirewall', () => this.allocateFirewallToSelectedNode()),
+      this.eventBus.on('threat:neutralized', ({ threat }) => this.handleThreatNeutralized(threat)),
+      this.eventBus.on('threat:reachedNode', ({ threat, node }) =>
+        this.handleThreatAttackNode(threat, node)
+      ),
       this.eventBus.on('threat:reachedCore', ({ threat, node }) =>
         this.handleThreatReachedCore(threat, node)
       )
@@ -199,6 +199,7 @@ export class Game {
     this.frameCount = 0;
     this.feedback = null;
     this.lastTimestamp = null;
+    this.ui.clearFeedback();
 
     const targetState = toMenu ? GAME_STATES.MENU : GAME_STATES.PLAYING;
     this.stateManager.reset(targetState);
@@ -458,6 +459,75 @@ export class Game {
   }
 
   /**
+   * Allocate firewall resources to deploy or upgrade defense on the selected node.
+   * @returns {boolean}
+   */
+  allocateFirewallToSelectedNode() {
+    if (!this.canInteractWithBoard()) return false;
+
+    const selectedNode = this.network.getSelectedNode();
+    if (!selectedNode) {
+      this.showFeedback('Select an active network node before allocating a firewall', 'danger', 1.6);
+      return false;
+    }
+
+    if (!selectedNode.canSelect()) {
+      this.showFeedback(
+        `Node "${selectedNode.label}" is destroyed and cannot be defended`,
+        'danger',
+        1.8,
+        selectedNode
+      );
+      return false;
+    }
+
+    const existing = this.firewallManager.getByNodeId(selectedNode.id);
+    if (existing) {
+      if (!existing.canUpgrade()) {
+        this.showFeedback(`Firewall on "${selectedNode.label}" is already at max level`, 'danger', 1.5);
+        return false;
+      }
+
+      if (!this.player.spendResources(FIREWALL_CONFIG.upgradeCost)) {
+        this.showFeedback(
+          `Need ${FIREWALL_CONFIG.upgradeCost} firewall units to upgrade`,
+          'danger',
+          1.6
+        );
+        return false;
+      }
+
+      existing.upgrade();
+      this.showFeedback(
+        `Firewall upgraded to Lv.${existing.level} on ${selectedNode.label}`,
+        'cyan',
+        1.4
+      );
+      this.eventBus.emit('firewall:upgraded', { firewall: existing, node: selectedNode });
+      this.syncUI();
+      return true;
+    }
+
+    if (!this.player.spendResources(FIREWALL_CONFIG.deployCost)) {
+      this.showFeedback(
+        `Need ${FIREWALL_CONFIG.deployCost} firewall units to deploy firewall`,
+        'danger',
+        1.6
+      );
+      return false;
+    }
+
+    const firewall = this.firewallManager.deploy(selectedNode.id);
+    if (!firewall) return false;
+
+    selectedNode.attachFirewall(firewall.id);
+    this.showFeedback(`Firewall deployed on ${selectedNode.label}`, 'cyan', 1.4);
+    this.eventBus.emit('firewall:deployed', { firewall, node: selectedNode });
+    this.syncUI();
+    return true;
+  }
+
+  /**
    * Update node hover state and pointer cursor during active play.
    * @param {number} x
    * @param {number} y
@@ -510,7 +580,9 @@ export class Game {
     }
 
     if (state === GAME_STATES.PLAYING) {
-      return { label: 'ONLINE', tone: 'cyan' };
+      return this.firewallManager.firewalls.length > 0
+        ? { label: 'FORTIFIED', tone: 'cyan' }
+        : { label: 'ONLINE', tone: 'cyan' };
     }
 
     if (state === GAME_STATES.VICTORY || state === GAME_STATES.LEVEL_COMPLETE) {
@@ -521,25 +593,78 @@ export class Game {
   }
 
   /**
-   * Handle a cyber threat reaching the target core node.
+   * Apply mitigated or unmitigated threat damage to a node once per threat-node pair.
+   * @param {import('./enemies.js').CyberThreat} threat
+   * @param {import('./network.js').NetworkNode} node
+   * @param {number} [alertDuration=0.75]
+   * @returns {number} Actual damage applied.
+   */
+  applyThreatDamageToNode(threat, node, alertDuration = 0.75) {
+    if (threat.hasDamagedNode(node.id)) {
+      return 0;
+    }
+
+    threat.markNodeDamaged(node.id);
+    const { damage } = this.firewallManager.resolveNodeDamage(node.id, threat.attackStrength);
+    node.takeDamage(damage);
+    node.setUnderAttack(true, alertDuration);
+
+    if (node.isDestroyed()) {
+      this.firewallManager.removeForNode(node.id);
+      if (this.player.getSelectedNodeId() === node.id) {
+        this.commitNodeSelection(null);
+      }
+    }
+
+    return damage;
+  }
+
+  /**
+   * Handle a threat attacking an intermediate network node.
+   * Protected nodes take mitigated damage; unprotected nodes take full attack strength.
+   * Prevents duplicate damage from the same threat to the same node.
+   * @param {import('./enemies.js').CyberThreat} threat
+   * @param {import('./network.js').NetworkNode | null} node
+   */
+  handleThreatAttackNode(threat, node) {
+    if (!this.stateManager.is(GAME_STATES.PLAYING) || !threat || !node) return;
+    if (threat.hasDamagedNode(node.id)) return;
+
+    this.applyThreatDamageToNode(threat, node, 0.75);
+    this.syncUI();
+  }
+
+  /**
+   * Handle a cyber threat reaching the target core node, preventing duplicate damage.
    * @param {import('./enemies.js').CyberThreat} threat
    * @param {import('./network.js').NetworkNode | null} node
    */
   handleThreatReachedCore(threat, node) {
     if (!this.stateManager.is(GAME_STATES.PLAYING) || !threat) return;
+    if (threat.coreDamageApplied || (node && threat.hasDamagedNode(node.id))) return;
 
-    const damage = threat.attackStrength ?? threat.damage ?? 0;
-    if (node) {
-      node.takeDamage(damage);
-      node.setUnderAttack(true, 0.9);
-    }
+    threat.coreDamageApplied = true;
+    const damage = node
+      ? this.applyThreatDamageToNode(threat, node, 0.9)
+      : threat.attackStrength;
 
     this.player.takeDamage(damage);
     this.syncUI();
 
-    if (this.player.integrity <= 0) {
+    if (this.player.integrity <= 0 || (node && node.isDestroyed())) {
       this.triggerGameOver();
     }
+  }
+
+  /**
+   * Record a successfully neutralized threat and update HUD metrics.
+   * @param {import('./enemies.js').CyberThreat} threat
+   */
+  handleThreatNeutralized(threat) {
+    if (!this.stateManager.is(GAME_STATES.PLAYING) || !threat) return;
+
+    this.player.recordDefendedAttack(threat.reward, 5);
+    this.syncUI();
   }
 
   /**
@@ -547,9 +672,15 @@ export class Game {
    */
   syncUI() {
     const level = this.levelManager.getCurrentLevel();
+    const selectedNode = this.network.getSelectedNode();
+    const selectedFirewall = selectedNode
+      ? this.firewallManager.getByNodeId(selectedNode.id) || null
+      : null;
+
     this.ui.update({
       title: this.config.title,
       score: this.player.score,
+      defendedAttacks: this.player.defendedAttacks,
       integrity: this.player.integrity,
       resources: this.player.resources,
       maxResources: level.startingResources,
@@ -559,7 +690,8 @@ export class Game {
       levelName: level.name,
       difficulty: this.difficulty,
       networkStatus: this.getNetworkStatus(),
-      selectedNode: this.network.getSelectedNode(),
+      selectedNode,
+      selectedFirewall,
       status: this.getState(),
     });
   }
@@ -656,7 +788,7 @@ export class Game {
     }
 
     const networkAlertExpired = this.network.update(deltaTime);
-    this.firewallManager.update(deltaTime);
+    this.firewallManager.update(deltaTime, this.network, this.enemyManager);
     this.enemyManager.update(deltaTime, this.network);
 
     if (networkAlertExpired && this.stateManager.is(GAME_STATES.PLAYING)) {
@@ -690,7 +822,7 @@ export class Game {
     }
 
     this.network.render(ctx, this.elapsedTime);
-    this.firewallManager.render(ctx, this.elapsedTime);
+    this.firewallManager.render(ctx, this.elapsedTime, this.network);
     this.enemyManager.render(ctx, this.elapsedTime);
 
     this.renderStatusBanner(ctx);

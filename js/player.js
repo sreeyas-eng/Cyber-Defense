@@ -17,6 +17,7 @@ export class Player {
     this.resources = startingResources;
     this.integrity = maxIntegrity;
     this.score = initialScore;
+    this.defendedAttacks = 0;
     /** @type {string | null} */
     this.selectedNodeId = null;
   }
@@ -28,6 +29,7 @@ export class Player {
     this.resources = this.startingResources;
     this.integrity = this.maxIntegrity;
     this.score = this.initialScore;
+    this.defendedAttacks = 0;
     this.selectedNodeId = null;
   }
 
@@ -45,6 +47,19 @@ export class Player {
    */
   getSelectedNodeId() {
     return this.selectedNodeId;
+  }
+
+  /**
+   * Record a successfully neutralized cyber threat, awarding score and partial resource recovery.
+   * @param {number} [scoreReward=10]
+   * @param {number} [resourceBonus=0]
+   */
+  recordDefendedAttack(scoreReward = 10, resourceBonus = 0) {
+    this.defendedAttacks += 1;
+    this.score += Math.max(0, scoreReward);
+    if (resourceBonus > 0) {
+      this.resources += resourceBonus;
+    }
   }
 
   /**

@@ -32,6 +32,11 @@
         </div>
 
         <div class="hud-metric">
+          <span class="metric-label">Defended</span>
+          <strong id="hud-defended">0</strong>
+        </div>
+
+        <div class="hud-metric">
           <span class="metric-label">Timer</span>
           <strong id="hud-timer">00:00</strong>
         </div>
@@ -73,7 +78,7 @@
         <p class="instructions-text">
           Select active network nodes to inspect status and allocate firewall defenses.
           Protect relays and the Core Vault from red cyberattack vectors.
-          <span class="shortcut-hints">Shortcuts: <kbd>Click</kbd> / <kbd>←</kbd><kbd>→</kbd> / <kbd>1-9</kbd> Select · <kbd>Backspace</kbd> Deselect · <kbd>P</kbd> / <kbd>Esc</kbd> Pause · <kbd>R</kbd> Restart</span>
+          <span class="shortcut-hints">Shortcuts: <kbd>Click</kbd> / <kbd>←</kbd><kbd>→</kbd> / <kbd>1-9</kbd> Select · <kbd>F</kbd> Deploy/Upgrade Firewall · <kbd>Backspace</kbd> Deselect · <kbd>P</kbd>/<kbd>Esc</kbd> Pause · <kbd>R</kbd> Restart</span>
         </p>
       </section>
 
@@ -83,6 +88,9 @@
       </div>
 
       <div class="control-actions">
+        <button type="button" class="btn btn-deploy" id="btn-deploy-firewall" data-action="ui:deployFirewall" disabled>
+          Deploy Firewall (25)
+        </button>
         <button type="button" class="btn btn-control" id="btn-pause" data-action="ui:pauseToggle" disabled>
           Pause
         </button>

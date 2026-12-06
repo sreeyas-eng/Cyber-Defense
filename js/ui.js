@@ -1,4 +1,5 @@
 import { GAME_STATES } from './state.js';
+import { FIREWALL_CONFIG } from './firewall.js';
 
 const STATE_OVERLAY_COPY = Object.freeze({
   [GAME_STATES.MENU]: {
@@ -67,6 +68,7 @@ export class UI {
     this.containerEl = document.getElementById('game-container');
     this.titleEl = document.getElementById('hud-title');
     this.scoreEl = document.getElementById('hud-score');
+    this.defendedEl = document.getElementById('hud-defended');
     this.timerEl = document.getElementById('hud-timer');
     this.integrityEl = document.getElementById('hud-integrity');
     this.resourcesEl = document.getElementById('hud-resources');
@@ -76,6 +78,7 @@ export class UI {
     this.networkStatusEl = document.getElementById('hud-network-status');
     this.statusEl = document.getElementById('hud-status');
     this.selectedNodeEl = document.getElementById('hud-selected-node');
+    this.deployBtnEl = document.getElementById('btn-deploy-firewall');
     this.pauseBtnEl = document.getElementById('btn-pause');
     this.restartBtnEl = document.getElementById('btn-restart');
     this.overlayEl = document.getElementById('ui-overlay');
@@ -126,6 +129,7 @@ export class UI {
   update({
     title,
     score,
+    defendedAttacks = 0,
     integrity,
     resources,
     maxResources = 100,
@@ -136,6 +140,7 @@ export class UI {
     difficulty,
     networkStatus,
     selectedNode = null,
+    selectedFirewall = null,
     status,
   }) {
     if (this.titleEl && title) {
@@ -143,6 +148,9 @@ export class UI {
     }
     if (this.scoreEl) {
       this.scoreEl.textContent = String(score);
+    }
+    if (this.defendedEl) {
+      this.defendedEl.textContent = String(defendedAttacks);
     }
     this.updateTimer(timerSeconds);
 
@@ -172,12 +180,26 @@ export class UI {
       this.statusEl.textContent = status;
     }
     if (this.selectedNodeEl) {
+      const fwTag = selectedFirewall ? ` · FW Lv.${selectedFirewall.level}` : '';
       this._lastSelectedLabel = selectedNode
-        ? `Node: ${selectedNode.label} (${selectedNode.health}/${selectedNode.maxHealth})`
+        ? `Node: ${selectedNode.label} (${selectedNode.health}/${selectedNode.maxHealth}${fwTag})`
         : 'No Node Selected';
       if (this._feedbackTimerId === null) {
         this.selectedNodeEl.textContent = this._lastSelectedLabel;
         this.selectedNodeEl.dataset.tone = selectedNode ? 'cyan' : 'muted';
+      }
+    }
+
+    if (this.deployBtnEl) {
+      const isPlaying = status === GAME_STATES.PLAYING;
+      this.deployBtnEl.disabled = !isPlaying;
+
+      if (selectedFirewall) {
+        this.deployBtnEl.textContent = selectedFirewall.canUpgrade()
+          ? `Upgrade FW Lv.${selectedFirewall.level + 1} (${FIREWALL_CONFIG.upgradeCost})`
+          : 'Firewall Maxed';
+      } else {
+        this.deployBtnEl.textContent = `Deploy Firewall (${FIREWALL_CONFIG.deployCost})`;
       }
     }
 
@@ -260,13 +282,24 @@ export class UI {
   }
 
   /**
-   * Clean up delegated DOM listeners and pending feedback timers.
+   * Clear any active feedback banner timer and restore normal selected-node label.
    */
-  destroy() {
+  clearFeedback() {
     if (this._feedbackTimerId !== null) {
       clearTimeout(this._feedbackTimerId);
       this._feedbackTimerId = null;
     }
+    if (this.selectedNodeEl) {
+      this.selectedNodeEl.textContent = this._lastSelectedLabel;
+      this.selectedNodeEl.dataset.tone = this._lastSelectedLabel === 'No Node Selected' ? 'muted' : 'cyan';
+    }
+  }
+
+  /**
+   * Clean up delegated DOM listeners and pending feedback timers.
+   */
+  destroy() {
+    this.clearFeedback();
     if (this._abortController) {
       this._abortController.abort();
       this._abortController = null;

@@ -257,6 +257,9 @@ export class InputEventManager {
       case 'KeyC':
         this.eventBus.emit('input:deselectNode');
         break;
+      case 'KeyF':
+        this.eventBus.emit('input:deployFirewall');
+        break;
       default:
         if (/^Digit[1-9]$/.test(event.code)) {
           this.eventBus.emit('input:selectNodeIndex', {

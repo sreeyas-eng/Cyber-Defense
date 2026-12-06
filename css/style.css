@@ -388,6 +388,13 @@ kbd {
   padding: 8px 16px;
 }
 
+.btn-deploy {
+  min-width: 170px;
+  padding: 8px 16px;
+  border-color: var(--accent-blue-bright);
+  background: linear-gradient(180deg, rgba(37, 99, 235, 0.36) 0%, rgba(0, 229, 255, 0.24) 100%);
+}
+
 /* Responsive Breakpoints */
 @media (max-width: 960px) {
   #game-container {

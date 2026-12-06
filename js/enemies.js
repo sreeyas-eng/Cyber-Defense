@@ -100,6 +100,29 @@ export class CyberThreat {
     this.active = true;
     this.neutralized = false;
     this.reachedCore = false;
+    this.coreDamageApplied = false;
+    /** @type {Set<string>} */
+    this.damagedNodes = new Set();
+  }
+
+  /**
+   * Check whether this threat has already applied attack damage to a given node.
+   * Prevents duplicate damage events.
+   * @param {string} nodeId
+   * @returns {boolean}
+   */
+  hasDamagedNode(nodeId) {
+    return this.damagedNodes.has(nodeId);
+  }
+
+  /**
+   * Record that this threat has applied damage to a given node.
+   * @param {string} nodeId
+   */
+  markNodeDamaged(nodeId) {
+    if (nodeId) {
+      this.damagedNodes.add(nodeId);
+    }
   }
 
   /**
@@ -168,6 +191,10 @@ export class CyberThreat {
 
         if (typeof onReachNode === 'function') {
           onReachNode(this, targetNode);
+        }
+
+        if (!this.isAlive()) {
+          break;
         }
 
         const nextTargetId = this.advanceWaypoint();
