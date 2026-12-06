@@ -477,16 +477,20 @@ export function drawNetworkNode(ctx, node, elapsedTime = 0) {
 
   ctx.save();
 
-  // Outer glow halo (brighter when hovered or selected)
+  // Outer glow halo (smoothly intensifies with hover/selection animation)
   if (!isDestroyed) {
-    const glowRadius = node.radius * (node.hovered || node.selected ? 2.55 : 2.1);
+    const hoverAmt = node.hoverAnim ?? (node.hovered ? 1 : 0);
+    const selectAmt = node.selectionAnim ?? (node.selected ? 1 : 0);
+    const boost = Math.max(hoverAmt * 0.65, selectAmt);
+    const glowRadius = node.radius * (2.1 + boost * 0.55);
     drawGlowEffect(ctx, node.x, node.y, node.radius * 0.35, glowRadius, glowColor, 'rgba(4, 8, 20, 0)');
   }
 
-  // Hover highlight ring
-  if (node.hovered && !isDestroyed) {
-    traceNodeShape(ctx, node.x, node.y, node.radius + 5, shape);
-    ctx.strokeStyle = 'rgba(0, 229, 255, 0.55)';
+  // Smoothly faded hover highlight ring
+  const hoverAmt = node.hoverAnim ?? (node.hovered ? 1 : 0);
+  if (hoverAmt > 0.03 && !isDestroyed) {
+    traceNodeShape(ctx, node.x, node.y, node.radius + 3 + hoverAmt * 2.5, shape);
+    ctx.strokeStyle = `rgba(0, 229, 255, ${(0.55 * hoverAmt).toFixed(2)})`;
     ctx.lineWidth = 2;
     ctx.stroke();
   }
@@ -523,6 +527,18 @@ export function drawNetworkNode(ctx, node, elapsedTime = 0) {
     ctx.fill();
     ctx.strokeStyle = `rgba(56, 189, 248, ${(0.55 + shieldPulse * 0.28).toFixed(2)})`;
     ctx.lineWidth = 1.75;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Firewall shield activation pulse wave on successful deploy/upgrade
+  if (!isDestroyed && node.allocSuccessTimer > 0) {
+    const progress = 1 - Math.min(1, node.allocSuccessTimer / 0.55);
+    const alpha = Math.max(0, 1 - progress);
+    ctx.save();
+    traceNodeShape(ctx, node.x, node.y, node.radius + 6 + progress * 16, shape);
+    ctx.strokeStyle = `rgba(103, 232, 249, ${(0.9 * alpha).toFixed(2)})`;
+    ctx.lineWidth = 2.4;
     ctx.stroke();
     ctx.restore();
   }
@@ -569,15 +585,17 @@ export function drawNetworkNode(ctx, node, elapsedTime = 0) {
     ctx.stroke();
   }
 
-  // Selection targeting reticle
-  if (node.selected && !isDestroyed) {
+  // Smoothly animated selection targeting reticle
+  const selectAmt = node.selectionAnim ?? (node.selected ? 1 : 0);
+  if (selectAmt > 0.03 && !isDestroyed) {
     ctx.save();
+    ctx.globalAlpha = Math.min(1, selectAmt);
     ctx.strokeStyle = COLORS.cyan;
     ctx.lineWidth = 1.75;
     ctx.setLineDash([6, 4]);
-    ctx.lineDashOffset = -elapsedTime * 18;
+    ctx.lineDashOffset = -elapsedTime * 22;
     ctx.beginPath();
-    ctx.arc(node.x, node.y, node.radius + 9, 0, Math.PI * 2);
+    ctx.arc(node.x, node.y, node.radius + 5 + selectAmt * 4.5, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
   }
@@ -593,7 +611,7 @@ export function drawNetworkNode(ctx, node, elapsedTime = 0) {
     ctx.restore();
   }
 
-  // Visual damage impact flash & floating damage readout
+  // Visual damage impact flash, spark bursts, & floating damage readout
   if (node.damageFlashTimer > 0 && node.lastDamageAmount > 0) {
     const progress = 1 - Math.min(1, node.damageFlashTimer / 0.65);
     const alpha = Math.max(0, 1 - progress);
@@ -603,6 +621,19 @@ export function drawNetworkNode(ctx, node, elapsedTime = 0) {
       ctx.strokeStyle = `rgba(255, 59, 92, ${(0.85 * alpha).toFixed(2)})`;
       ctx.lineWidth = 2;
       ctx.stroke();
+
+      // Lightweight 4-spark kinetic impact lines
+      ctx.strokeStyle = `rgba(254, 202, 202, ${(0.8 * alpha).toFixed(2)})`;
+      ctx.lineWidth = 1.4;
+      for (let i = 0; i < 4; i += 1) {
+        const ang = Math.PI / 4 + (i * Math.PI) / 2;
+        const inner = node.radius + 2 + progress * 4;
+        const outer = inner + 6;
+        ctx.beginPath();
+        ctx.moveTo(node.x + Math.cos(ang) * inner, node.y + Math.sin(ang) * inner);
+        ctx.lineTo(node.x + Math.cos(ang) * outer, node.y + Math.sin(ang) * outer);
+        ctx.stroke();
+      }
     }
     ctx.font = '700 12px ui-monospace, "Cascadia Code", Consolas, monospace';
     ctx.textAlign = 'center';
@@ -733,6 +764,107 @@ export function drawTrainingBanner(ctx, width, trainingBanner) {
   ctx.textBaseline = 'middle';
   ctx.fillText(label, width / 2, y + boxHeight / 2 + 0.5);
   ctx.restore();
+}
+
+/**
+ * Draw lightweight ambient cyber background animations (soft radar scan band + perimeter node pulses).
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {number} width
+ * @param {number} height
+ * @param {number} elapsedTime
+ */
+export function drawBackgroundAmbient(ctx, width, height, elapsedTime) {
+  if (!ctx) return;
+
+  const scanProgress = (elapsedTime * 0.11) % 1;
+  const scanY = scanProgress * (height + 120) - 60;
+
+  ctx.save();
+  const scanGrad = ctx.createLinearGradient(0, scanY - 45, 0, scanY + 45);
+  scanGrad.addColorStop(0, 'rgba(0, 229, 255, 0)');
+  scanGrad.addColorStop(0.5, 'rgba(0, 229, 255, 0.045)');
+  scanGrad.addColorStop(1, 'rgba(0, 229, 255, 0)');
+  ctx.fillStyle = scanGrad;
+  ctx.fillRect(0, scanY - 45, width, 90);
+
+  // Subtle corner via-pad breathing lights
+  const pulse = 0.35 + 0.35 * Math.sin(elapsedTime * 2.2);
+  ctx.fillStyle = `rgba(56, 189, 248, ${pulse.toFixed(2)})`;
+  const beacons = [
+    [240, 124],
+    [1005, 136],
+    [290, 592],
+    [970, 582],
+  ];
+  for (const [bx, by] of beacons) {
+    ctx.beginPath();
+    ctx.arc(bx, by, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/**
+ * Draw a non-blocking Canvas sector transition scan wipe when initializing a new level.
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {number} width
+ * @param {number} height
+ * @param {{ timer: number, duration: number, label?: string } | null} transition
+ */
+export function drawLevelTransition(ctx, width, height, transition) {
+  if (!ctx || !transition || transition.timer <= 0) return;
+
+  const progress = 1 - Math.min(1, transition.timer / transition.duration);
+  const alpha = Math.max(0, 1 - progress);
+  const sweepX = progress * width;
+
+  ctx.save();
+  const bandGrad = ctx.createLinearGradient(sweepX - 90, 0, sweepX + 30, 0);
+  bandGrad.addColorStop(0, 'rgba(0, 229, 255, 0)');
+  bandGrad.addColorStop(0.75, `rgba(0, 229, 255, ${(0.22 * alpha).toFixed(2)})`);
+  bandGrad.addColorStop(1, 'rgba(0, 229, 255, 0)');
+  ctx.fillStyle = bandGrad;
+  ctx.fillRect(sweepX - 90, 0, 120, height);
+
+  if (transition.label) {
+    ctx.font = '700 14px ui-monospace, "Cascadia Code", Consolas, monospace';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = `rgba(165, 243, 252, ${(0.85 * alpha).toFixed(2)})`;
+    ctx.fillText(transition.label, width / 2, height - 30);
+  }
+  ctx.restore();
+}
+
+/**
+ * Draw lightweight Victory or Game Over atmospheric overlays on Canvas.
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {number} width
+ * @param {number} height
+ * @param {string} state
+ * @param {number} elapsedTime
+ */
+export function drawEndStateCanvasEffect(ctx, width, height, state, elapsedTime) {
+  if (!ctx) return;
+
+  if (state === 'VICTORY') {
+    const ringProgress = (elapsedTime * 0.45) % 1;
+    const radius = 80 + ringProgress * (width * 0.36);
+    const alpha = Math.max(0, (1 - ringProgress) * 0.22);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(width * 0.5, height * 0.5, radius, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(34, 197, 94, ${alpha.toFixed(2)})`;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+  } else if (state === 'GAME_OVER') {
+    const pulse = 0.5 + 0.5 * Math.sin(elapsedTime * 3.5);
+    ctx.save();
+    ctx.strokeStyle = `rgba(255, 59, 92, ${(0.18 + pulse * 0.14).toFixed(2)})`;
+    ctx.lineWidth = 6;
+    ctx.strokeRect(3, 3, width - 6, height - 6);
+    ctx.restore();
+  }
 }
 
 /**

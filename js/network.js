@@ -84,10 +84,13 @@ export class NetworkNode {
     this.underAttack = Boolean(underAttack);
     this.underAttackTimer = 0;
     this.shieldHitTimer = 0;
+    this.allocSuccessTimer = 0;
     this.damageFlashTimer = 0;
     this.lastDamageAmount = 0;
     this.hovered = false;
     this.selected = false;
+    this.hoverAnim = 0;
+    this.selectionAnim = 0;
     this.invalidFlashTimer = 0;
 
     /** @type {string | null} */
@@ -279,6 +282,15 @@ export class NetworkNode {
   }
 
   /**
+   * Trigger a glowing cyan activation wave when a firewall is deployed or upgraded.
+   * @param {number} [duration=0.55]
+   */
+  triggerAllocationFlash(duration = 0.55) {
+    if (this.isDestroyed()) return;
+    this.allocSuccessTimer = Math.max(this.allocSuccessTimer, duration);
+  }
+
+  /**
    * Trigger a visual damage flash and floating impact indicator when hit by a threat.
    * @param {number} amount
    * @param {number} [duration=0.65]
@@ -378,10 +390,13 @@ export class NetworkNode {
     this.underAttack = false;
     this.underAttackTimer = 0;
     this.shieldHitTimer = 0;
+    this.allocSuccessTimer = 0;
     this.damageFlashTimer = 0;
     this.lastDamageAmount = 0;
     this.hovered = false;
     this.selected = false;
+    this.hoverAnim = 0;
+    this.selectionAnim = 0;
     this.invalidFlashTimer = 0;
     this.firewallId = null;
     this.firewallDefense = 0;
@@ -739,8 +754,17 @@ export class Network {
 
     // Tick node timers and ensure destroyed nodes never remain selected or hovered.
     for (const node of this.nodes) {
+      const targetHover = node.hovered && !node.isDestroyed() ? 1 : 0;
+      const targetSelect = node.selected && !node.isDestroyed() ? 1 : 0;
+      const step = Math.min(1, dt * 11);
+      node.hoverAnim += (targetHover - node.hoverAnim) * step;
+      node.selectionAnim += (targetSelect - node.selectionAnim) * step;
+
       if (node.invalidFlashTimer > 0) {
         node.invalidFlashTimer = Math.max(0, node.invalidFlashTimer - dt);
+      }
+      if (node.allocSuccessTimer > 0) {
+        node.allocSuccessTimer = Math.max(0, node.allocSuccessTimer - dt);
       }
       if (node.shieldHitTimer > 0) {
         node.shieldHitTimer = Math.max(0, node.shieldHitTimer - dt);

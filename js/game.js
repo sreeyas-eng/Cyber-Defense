@@ -1,5 +1,13 @@
 import { COLORS } from './utils.js';
-import { createBackgroundLayer, drawBackgroundGrid, drawFeedbackBanner, drawTrainingBanner } from './renderer.js';
+import {
+  createBackgroundLayer,
+  drawBackgroundAmbient,
+  drawBackgroundGrid,
+  drawEndStateCanvasEffect,
+  drawFeedbackBanner,
+  drawLevelTransition,
+  drawTrainingBanner,
+} from './renderer.js';
 import { EventBus, InputEventManager } from './events.js';
 import { GAME_STATES, GameStateManager } from './state.js';
 import { Player } from './player.js';
@@ -79,6 +87,7 @@ export class Game {
 
     this.difficulty = this.config.defaultDifficulty;
     this.gameOverReason = null;
+    this.levelTransition = null;
     this.awaitingLevelIntro = false;
     /** @type {Map<number, { nodesSurvived: number, nodesTotal: number, criticalSurvived: number, criticalTotal: number, integrity: number }>} */
     this.runLevelStats = new Map();
@@ -256,6 +265,7 @@ export class Game {
 
     this.difficulty = level.difficultyLabel || this.config.defaultDifficulty;
     this.gameOverReason = null;
+    this.levelTransition = null;
     this.awaitingLevelIntro = !toMenu && Boolean(showIntro && level.intro);
     this.deltaTime = 0;
     this.elapsedTime = 0;
@@ -399,6 +409,12 @@ export class Game {
       return false;
     }
     this.awaitingLevelIntro = false;
+    const level = this.levelManager.getCurrentLevel();
+    this.levelTransition = {
+      timer: 0.9,
+      duration: 0.9,
+      label: `SECTOR ${level.id}: ${level.name.toUpperCase()} // ONLINE`,
+    };
     this.timer.start();
     this.eventBus.emit('level:started', { level: this.levelManager.getCurrentLevelNumber() });
     this.syncUI();
@@ -797,7 +813,12 @@ export class Game {
     const existing = this.firewallManager.getByNodeId(selectedNode.id);
     if (existing) {
       if (!existing.canUpgrade()) {
-        this.showFeedback(`Firewall on "${selectedNode.label}" is already at max level`, 'danger', 1.5);
+        this.showFeedback(
+          `Firewall on "${selectedNode.label}" is already at max level`,
+          'danger',
+          1.5,
+          selectedNode
+        );
         return false;
       }
 
@@ -805,13 +826,15 @@ export class Game {
         this.showFeedback(
           `Need ${FIREWALL_CONFIG.upgradeCost} firewall units to upgrade`,
           'danger',
-          1.6
+          1.6,
+          selectedNode
         );
         return false;
       }
 
       existing.upgrade();
       selectedNode.setFirewallDefense(existing.strength);
+      selectedNode.triggerAllocationFlash(0.55);
       this.showFeedback(
         `Firewall upgraded to Lv.${existing.level} on ${selectedNode.label} (DEF ${selectedNode.getDefenseValue()}, ${existing.dps} DPS)`,
         'cyan',
@@ -826,7 +849,8 @@ export class Game {
       this.showFeedback(
         `Need ${FIREWALL_CONFIG.deployCost} firewall units to deploy firewall`,
         'danger',
-        1.6
+        1.6,
+        selectedNode
       );
       return false;
     }
@@ -835,6 +859,7 @@ export class Game {
     if (!firewall) return false;
 
     selectedNode.attachFirewall(firewall.id, firewall.strength);
+    selectedNode.triggerAllocationFlash(0.55);
     this.showFeedback(
       `Firewall Lv.${firewall.level} deployed on ${selectedNode.label} (DEF ${selectedNode.getDefenseValue()}, ${firewall.dps} DPS)`,
       'cyan',
@@ -1292,6 +1317,13 @@ export class Game {
       }
     }
 
+    if (this.levelTransition) {
+      this.levelTransition.timer = Math.max(0, this.levelTransition.timer - deltaTime);
+      if (this.levelTransition.timer === 0) {
+        this.levelTransition = null;
+      }
+    }
+
     if (!this.stateManager.is(GAME_STATES.PLAYING) || this.awaitingLevelIntro) {
       return;
     }
@@ -1348,11 +1380,15 @@ export class Game {
       this.drawGrid();
     }
 
+    drawBackgroundAmbient(ctx, canvas.width, canvas.height, this.elapsedTime);
+
     this.network.render(ctx, this.elapsedTime);
     this.firewallManager.render(ctx, this.elapsedTime, this.network);
     this.blockerManager.render(ctx, this.elapsedTime);
     this.enemyManager.render(ctx, this.elapsedTime);
 
+    drawLevelTransition(ctx, canvas.width, canvas.height, this.levelTransition);
+    drawEndStateCanvasEffect(ctx, canvas.width, canvas.height, this.getState(), this.elapsedTime);
     this.renderStatusBanner(ctx);
     drawTrainingBanner(ctx, canvas.width, this.getTrainingBanner());
     drawFeedbackBanner(ctx, canvas.width, canvas.height, this.feedback);

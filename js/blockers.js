@@ -640,6 +640,18 @@ export class BlockerManager {
     ctx.fillStyle = flash > 0 ? '#fef08a' : '#d8b4fe';
     ctx.fillRect(-2.5, -barH * 0.28, 5, 4);
     ctx.fillRect(-2.5, barH * 0.28 - 4, 5, 4);
+
+    // Subtle kinetic wake chevrons trailing patrol velocity
+    ctx.strokeStyle = `rgba(192, 132, 252, ${(0.22 + pulse * 0.2).toFixed(2)})`;
+    ctx.lineWidth = 1.4;
+    for (let k = 1; k <= 2; k += 1) {
+      const offset = -radius - k * 7;
+      ctx.beginPath();
+      ctx.moveTo(offset + 4, -5);
+      ctx.lineTo(offset, 0);
+      ctx.lineTo(offset + 4, 5);
+      ctx.stroke();
+    }
     ctx.restore();
 
     ctx.restore();

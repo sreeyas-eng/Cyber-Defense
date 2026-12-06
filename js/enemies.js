@@ -1051,6 +1051,15 @@ export class EnemyManager {
         'rgba(0, 229, 255, 0)'
       );
 
+      // Brief bright core flash immediately upon neutralization
+      if (progress < 0.35) {
+        const coreAlpha = Math.max(0, 1 - progress / 0.35);
+        ctx.fillStyle = `rgba(224, 250, 255, ${coreAlpha.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(effect.x, effect.y, Math.max(2, effect.radius * (1 - progress)), 0, Math.PI * 2);
+        ctx.fill();
+      }
+
       // Expanding neutralization shockwave
       ctx.beginPath();
       ctx.arc(effect.x, effect.y, ringRadius, 0, Math.PI * 2);
