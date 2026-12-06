@@ -182,9 +182,16 @@ export class UI {
       this.statusEl.textContent = status;
     }
     if (this.selectedNodeEl) {
+      const defenseValue = selectedNode
+        ? typeof selectedNode.getDefenseValue === 'function'
+          ? selectedNode.getDefenseValue()
+          : selectedNode.defense || 0
+        : 0;
       const fwTag = selectedFirewall
-        ? ` · FW Lv.${selectedFirewall.level} (-${selectedFirewall.strength}% DMG, ${selectedFirewall.dps} DPS)`
-        : '';
+        ? ` · FW Lv.${selectedFirewall.level} (DEF ${defenseValue}, ${selectedFirewall.dps} DPS)`
+        : defenseValue > 0
+          ? ` · DEF ${defenseValue}`
+          : '';
       this._lastSelectedLabel = selectedNode
         ? `Node: ${selectedNode.label} (${selectedNode.health}/${selectedNode.maxHealth}${fwTag})`
         : 'No Node Selected';

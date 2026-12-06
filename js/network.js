@@ -56,6 +56,7 @@ export class NetworkNode {
     label,
     maxHealth = 100,
     health,
+    baseDefense = 0,
     radius,
     protected: isProtected = false,
     underAttack = false,
@@ -69,13 +70,18 @@ export class NetworkNode {
     this.shape = shape || (type === NODE_TYPES.ENTRY ? NODE_SHAPES.CIRCLE : NODE_SHAPES.HEXAGON);
     this.radius = radius ?? NODE_RADIUS_BY_TYPE[type] ?? 17;
 
-    this.maxHealth = maxHealth;
-    this.health = clamp(health ?? maxHealth, 0, maxHealth);
+    this.maxHealth = Math.max(1, maxHealth);
+    this.health = clamp(health ?? this.maxHealth, 0, this.maxHealth);
     this.compromised = this.health === 0;
+
+    this.baseDefense = clamp(baseDefense, 0, 85);
+    this.firewallDefense = 0;
+    this.defense = this.compromised ? 0 : this.baseDefense;
 
     this.isProtected = Boolean(isProtected);
     this.underAttack = Boolean(underAttack);
     this.underAttackTimer = 0;
+    this.shieldHitTimer = 0;
     this.hovered = false;
     this.selected = false;
     this.invalidFlashTimer = 0;
@@ -125,7 +131,12 @@ export class NetworkNode {
       this.health = 0;
       this.compromised = true;
       this.underAttack = false;
+      this.underAttackTimer = 0;
+      this.shieldHitTimer = 0;
       this.isProtected = false;
+      this.firewallId = null;
+      this.firewallDefense = 0;
+      this.defense = 0;
       this.selected = false;
       this.hovered = false;
       return true;
@@ -201,21 +212,64 @@ export class NetworkNode {
   }
 
   /**
-   * Attach a firewall identifier and mark the node as protected.
-   * @param {string} firewallId
+   * Recompute effective node defense from base defense plus active firewall bonus.
+   * Destroyed nodes always have 0 defense.
    */
-  attachFirewall(firewallId) {
-    if (this.isDestroyed()) return;
-    this.firewallId = firewallId;
-    this.isProtected = true;
+  syncDefense() {
+    if (this.isDestroyed()) {
+      this.defense = 0;
+      return;
+    }
+    this.defense = clamp(this.baseDefense + this.firewallDefense, 0, 90);
   }
 
   /**
-   * Remove any attached firewall from this node.
+   * Retrieve the node's current effective defense value (0-90).
+   * @returns {number}
+   */
+  getDefenseValue() {
+    return this.isDestroyed() ? 0 : this.defense;
+  }
+
+  /**
+   * Update firewall defense contribution on this node.
+   * @param {number} defenseBonus
+   */
+  setFirewallDefense(defenseBonus) {
+    if (this.isDestroyed()) return;
+    this.firewallDefense = Math.max(0, defenseBonus);
+    this.syncDefense();
+  }
+
+  /**
+   * Attach a firewall identifier and apply its defense bonus.
+   * @param {string} firewallId
+   * @param {number} [defenseBonus=50]
+   */
+  attachFirewall(firewallId, defenseBonus = 50) {
+    if (this.isDestroyed()) return;
+    this.firewallId = firewallId;
+    this.isProtected = true;
+    this.setFirewallDefense(defenseBonus);
+  }
+
+  /**
+   * Remove any attached firewall and revert defense to baseDefense.
    */
   detachFirewall() {
     this.firewallId = null;
     this.isProtected = false;
+    this.firewallDefense = 0;
+    this.syncDefense();
+  }
+
+  /**
+   * Trigger a brief shield deflection flash when a protected node absorbs an attack.
+   * @param {number} [duration=0.45]
+   */
+  triggerShieldHit(duration = 0.45) {
+    if (this.isDestroyed() || (!this.isProtected && this.defense <= 0)) return;
+    this.shieldHitTimer = Math.max(this.shieldHitTimer, duration);
   }
 
   /**
@@ -246,7 +300,7 @@ export class NetworkNode {
   }
 
   /**
-   * Apply damage to the node and deselect if destroyed.
+   * Apply damage to the node, updating state and stripping protection if destroyed.
    * @param {number} amount
    * @returns {number} Remaining node health.
    */
@@ -255,7 +309,12 @@ export class NetworkNode {
     this.compromised = this.health === 0;
     if (this.compromised) {
       this.underAttack = false;
+      this.underAttackTimer = 0;
+      this.shieldHitTimer = 0;
       this.isProtected = false;
+      this.firewallId = null;
+      this.firewallDefense = 0;
+      this.defense = 0;
       this.selected = false;
       this.hovered = false;
     }
@@ -270,6 +329,7 @@ export class NetworkNode {
   repair(amount) {
     this.health = clamp(this.health + Math.max(0, amount), 0, this.maxHealth);
     this.compromised = this.health === 0;
+    this.syncDefense();
     return this.health;
   }
 
@@ -301,10 +361,13 @@ export class NetworkNode {
     this.isProtected = false;
     this.underAttack = false;
     this.underAttackTimer = 0;
+    this.shieldHitTimer = 0;
     this.hovered = false;
     this.selected = false;
     this.invalidFlashTimer = 0;
     this.firewallId = null;
+    this.firewallDefense = 0;
+    this.defense = this.baseDefense;
   }
 }
 
@@ -377,13 +440,24 @@ export class Network {
 
   /**
    * Compute a shortest node-ID path from startId to targetId using BFS.
-   * Supports branchOffset so equal-length parallel routes can be varied across threats.
+   * Prefers non-destroyed intermediate nodes, falling back to any path if all routes are breached.
    * @param {string} startId
    * @param {string} targetId
    * @param {number} [branchOffset=0]
    * @returns {string[]}
    */
   findPath(startId, targetId, branchOffset = 0) {
+    const livePath = this._bfsPath(startId, targetId, branchOffset, true);
+    if (livePath.length > 0) {
+      return livePath;
+    }
+    return this._bfsPath(startId, targetId, branchOffset, false);
+  }
+
+  /**
+   * @private
+   */
+  _bfsPath(startId, targetId, branchOffset, avoidDestroyed) {
     if (!startId || !targetId || !this.nodeMap.has(startId) || !this.nodeMap.has(targetId)) {
       return [];
     }
@@ -405,6 +479,13 @@ export class Network {
       for (let i = 0; i < count; i += 1) {
         const neighborId = neighbors[(i + branchOffset) % count];
         if (visited.has(neighborId)) continue;
+
+        if (avoidDestroyed && neighborId !== targetId) {
+          const neighborNode = this.getNodeById(neighborId);
+          if (neighborNode && neighborNode.isDestroyed()) {
+            continue;
+          }
+        }
 
         const nextPath = [...path, neighborId];
         if (neighborId === targetId) {
@@ -611,6 +692,9 @@ export class Network {
     for (const node of this.nodes) {
       if (node.invalidFlashTimer > 0) {
         node.invalidFlashTimer = Math.max(0, node.invalidFlashTimer - dt);
+      }
+      if (node.shieldHitTimer > 0) {
+        node.shieldHitTimer = Math.max(0, node.shieldHitTimer - dt);
       }
       if (node.underAttackTimer > 0) {
         node.underAttackTimer = Math.max(0, node.underAttackTimer - dt);

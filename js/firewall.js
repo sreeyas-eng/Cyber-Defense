@@ -1,4 +1,4 @@
-import { COLORS, createId, distance } from './utils.js';
+import { COLORS, clamp, createId, distance } from './utils.js';
 import { drawGlowEffect, drawPolygonPath } from './renderer.js';
 
 export const FIREWALL_CONFIG = Object.freeze({
@@ -10,13 +10,48 @@ export const FIREWALL_CONFIG = Object.freeze({
   rangePerLevel: 14,
   baseDps: 20,
   dpsPerLevel: 12,
-  // Damage reduction fraction per firewall level (50%, 65%, 80%)
+  maxDefense: 90,
+  // Attack threshold factor: attacks above (defense * 0.35) partially pierce weak shields
+  shieldThresholdFactor: 0.35,
+  pierceFactor: 0.5,
+  // Defense bonus per firewall level (50, 65, 80)
   reductionByLevel: Object.freeze({
     1: 0.5,
     2: 0.65,
     3: 0.8,
   }),
 });
+
+/**
+ * Reusable, balanced defense-based damage calculation.
+ * Higher node defense mitigates a greater fraction of incoming damage, while
+ * heavy attacks exceeding the shield's threshold deal partial breakthrough damage—
+ * requiring upgraded firewalls against stronger threats.
+ *
+ * @param {number} rawAttackStrength
+ * @param {number} [nodeDefense=0] - Effective defense value in [0, 90].
+ * @returns {{ finalDamage: number, blockedDamage: number, breakthrough: number }}
+ */
+export function calculateNodeDamage(rawAttackStrength, nodeDefense = 0) {
+  const safeAttack = Math.max(0, Number.isFinite(rawAttackStrength) ? rawAttackStrength : 0);
+  if (safeAttack === 0) {
+    return { finalDamage: 0, blockedDamage: 0, breakthrough: 0 };
+  }
+
+  const effectiveDefense = clamp(Number.isFinite(nodeDefense) ? nodeDefense : 0, 0, FIREWALL_CONFIG.maxDefense);
+  const mitigation = effectiveDefense / 100;
+  const mitigatedBase = safeAttack * (1 - mitigation);
+
+  // Heavy attacks that exceed the shield's containment threshold partially pierce
+  const shieldThreshold = effectiveDefense * FIREWALL_CONFIG.shieldThresholdFactor;
+  const excessAttack = Math.max(0, safeAttack - shieldThreshold);
+  const breakthrough = effectiveDefense > 0 ? excessAttack * FIREWALL_CONFIG.pierceFactor : 0;
+
+  const finalDamage = Math.max(1, Math.min(safeAttack, Math.round(mitigatedBase + breakthrough)));
+  const blockedDamage = Math.max(0, safeAttack - finalDamage);
+
+  return { finalDamage, blockedDamage, breakthrough: Math.round(breakthrough) };
+}
 
 /**
  * Represents a firewall unit allocated to defend a network node.
@@ -79,13 +114,13 @@ export class Firewall {
   }
 
   /**
-   * Calculate mitigated node damage when protected by this firewall.
+   * Calculate mitigated node damage using this firewall's defense strength (plus optional base defense).
    * @param {number} rawDamage
+   * @param {number} [baseDefense=0]
    * @returns {number}
    */
-  mitigateDamage(rawDamage) {
-    if (rawDamage <= 0) return 0;
-    return Math.max(1, Math.round(rawDamage * (1 - this.damageReduction)));
+  mitigateDamage(rawDamage, baseDefense = 0) {
+    return calculateNodeDamage(rawDamage, this.strength + baseDefense).finalDamage;
   }
 }
 
@@ -171,19 +206,32 @@ export class FirewallManager {
   }
 
   /**
-   * Compute actual damage received by a node after checking for firewall protection.
-   * @param {string} nodeId
+   * Compute actual damage received by a node from its effective defense and firewall protection.
+   * @param {import('./network.js').NetworkNode | string} nodeOrId
    * @param {number} rawDamage
-   * @returns {{ damage: number, mitigated: boolean, firewall: Firewall | null }}
+   * @returns {{ damage: number, blockedDamage: number, breakthrough: number, mitigated: boolean, firewall: Firewall | null }}
    */
-  resolveNodeDamage(nodeId, rawDamage) {
+  resolveNodeDamage(nodeOrId, rawDamage) {
+    const isNodeObject = typeof nodeOrId === 'object' && nodeOrId !== null;
+    const nodeId = isNodeObject ? nodeOrId.id : nodeOrId;
     const firewall = this.firewallByNodeId.get(nodeId) || null;
-    if (!firewall) {
-      return { damage: Math.max(0, rawDamage), mitigated: false, firewall: null };
-    }
+    const baseDefense = isNodeObject ? nodeOrId.baseDefense ?? 0 : 0;
+    const nodeDefense = isNodeObject
+      ? Math.max(nodeOrId.getDefenseValue(), baseDefense + (firewall ? firewall.strength : 0))
+      : firewall
+        ? firewall.strength
+        : 0;
+
+    const { finalDamage, blockedDamage, breakthrough } = calculateNodeDamage(
+      rawDamage,
+      nodeDefense
+    );
+
     return {
-      damage: firewall.mitigateDamage(rawDamage),
-      mitigated: true,
+      damage: finalDamage,
+      blockedDamage,
+      breakthrough,
+      mitigated: nodeDefense > 0,
       firewall,
     };
   }

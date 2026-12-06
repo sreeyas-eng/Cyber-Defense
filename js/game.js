@@ -502,8 +502,9 @@ export class Game {
       }
 
       existing.upgrade();
+      selectedNode.setFirewallDefense(existing.strength);
       this.showFeedback(
-        `Firewall upgraded to Lv.${existing.level} on ${selectedNode.label} (-${existing.strength}% DMG, ${existing.dps} DPS)`,
+        `Firewall upgraded to Lv.${existing.level} on ${selectedNode.label} (DEF ${selectedNode.getDefenseValue()}, ${existing.dps} DPS)`,
         'cyan',
         1.5
       );
@@ -524,9 +525,9 @@ export class Game {
     const firewall = this.firewallManager.deploy(selectedNode.id);
     if (!firewall) return false;
 
-    selectedNode.attachFirewall(firewall.id);
+    selectedNode.attachFirewall(firewall.id, firewall.strength);
     this.showFeedback(
-      `Firewall Lv.${firewall.level} deployed on ${selectedNode.label} (-${firewall.strength}% DMG, ${firewall.dps} DPS)`,
+      `Firewall Lv.${firewall.level} deployed on ${selectedNode.label} (DEF ${selectedNode.getDefenseValue()}, ${firewall.dps} DPS)`,
       'cyan',
       1.5
     );
@@ -653,7 +654,10 @@ export class Game {
     }
 
     threat.markNodeDamaged(node.id);
-    const { damage } = this.firewallManager.resolveNodeDamage(node.id, threat.attackStrength);
+    const { damage, mitigated } = this.firewallManager.resolveNodeDamage(node, threat.attackStrength);
+    if (mitigated) {
+      node.triggerShieldHit(0.45);
+    }
     node.takeDamage(damage);
     node.setUnderAttack(true, alertDuration);
 
@@ -920,7 +924,7 @@ export class Game {
       ctx.fillStyle = COLORS.cyan;
       ctx.textAlign = 'right';
       ctx.fillText(
-        `${prefix}: ${inspectedNode.label} [${nodeState} | HP ${inspectedNode.health}/${inspectedNode.maxHealth}]`,
+        `${prefix}: ${inspectedNode.label} [${nodeState} | HP ${inspectedNode.health}/${inspectedNode.maxHealth} | DEF ${inspectedNode.getDefenseValue()}]`,
         this.canvas.width - 32,
         38
       );

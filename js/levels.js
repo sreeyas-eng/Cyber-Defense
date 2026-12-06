@@ -24,6 +24,7 @@ export function createNodeConfig({
   shape,
   maxHealth = 100,
   health,
+  baseDefense = 0,
   radius,
   state,
 }) {
@@ -40,6 +41,7 @@ export function createNodeConfig({
     shape: shape || (type === 'entry' ? 'circle' : 'hexagon'),
     maxHealth,
     health: health ?? maxHealth,
+    baseDefense,
     radius,
     state,
   });
@@ -101,7 +103,7 @@ export const LEVELS = Object.freeze([
         { id: 'l1-relay-1', label: 'Relay-N', x: 520, y: 220, type: 'relay', shape: 'hexagon', maxHealth: 100 },
         { id: 'l1-relay-2', label: 'Relay-S', x: 520, y: 500, type: 'relay', shape: 'hexagon', maxHealth: 100 },
         { id: 'l1-relay-3', label: 'Switch-01', x: 840, y: 360, type: 'relay', shape: 'hexagon', maxHealth: 120 },
-        { id: 'l1-core-1', label: 'Core-Vault', x: 1100, y: 360, type: 'core', shape: 'hexagon', maxHealth: 150 },
+        { id: 'l1-core-1', label: 'Core-Vault', x: 1100, y: 360, type: 'core', shape: 'hexagon', maxHealth: 150, baseDefense: 10 },
       ],
       links: [
         ['l1-entry-1', 'l1-relay-1'],
@@ -140,7 +142,7 @@ export const LEVELS = Object.freeze([
         { id: 'l2-relay-2', label: 'Router-S1', x: 460, y: 510, type: 'relay', shape: 'hexagon', maxHealth: 110 },
         { id: 'l2-relay-3', label: 'Firewall-Hub', x: 750, y: 360, type: 'relay', shape: 'hexagon', maxHealth: 130 },
         { id: 'l2-relay-4', label: 'Bridge-E', x: 935, y: 360, type: 'relay', shape: 'circle', maxHealth: 130 },
-        { id: 'l2-core-1', label: 'Core-Vault', x: 1120, y: 360, type: 'core', shape: 'hexagon', maxHealth: 175 },
+        { id: 'l2-core-1', label: 'Core-Vault', x: 1120, y: 360, type: 'core', shape: 'hexagon', maxHealth: 175, baseDefense: 15 },
       ],
       links: [
         ['l2-entry-1', 'l2-relay-1'],
@@ -183,7 +185,7 @@ export const LEVELS = Object.freeze([
         { id: 'l3-relay-3', label: 'DMZ-South', x: 410, y: 505, type: 'relay', shape: 'hexagon', maxHealth: 120 },
         { id: 'l3-relay-4', label: 'Cluster-A', x: 740, y: 250, type: 'relay', shape: 'hexagon', maxHealth: 140 },
         { id: 'l3-relay-5', label: 'Cluster-B', x: 740, y: 470, type: 'relay', shape: 'hexagon', maxHealth: 140 },
-        { id: 'l3-core-1', label: 'Root-Vault', x: 1110, y: 360, type: 'core', shape: 'hexagon', maxHealth: 200 },
+        { id: 'l3-core-1', label: 'Root-Vault', x: 1110, y: 360, type: 'core', shape: 'hexagon', maxHealth: 200, baseDefense: 20 },
       ],
       links: [
         ['l3-entry-1', 'l3-relay-1'],

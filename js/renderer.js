@@ -500,12 +500,42 @@ export function drawNetworkNode(ctx, node, elapsedTime = 0) {
     ctx.stroke();
   }
 
-  // Fortified shield ring for protected nodes
-  if (state === 'protected') {
-    traceNodeShape(ctx, node.x, node.y, node.radius + 5, shape);
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.72)';
-    ctx.lineWidth = 1.5;
+  // Visual shield dome & barrier ring for protected nodes (persists during under_attack if firewall active)
+  const hasShield = !isDestroyed && (state === 'protected' || node.isProtected || Boolean(node.firewallId));
+  if (hasShield) {
+    const shieldPulse = 0.5 + 0.5 * Math.sin(elapsedTime * 3);
+    const shieldRadius = node.radius + 6;
+    const shieldGradient = ctx.createRadialGradient(
+      node.x,
+      node.y,
+      node.radius * 0.4,
+      node.x,
+      node.y,
+      shieldRadius + 3
+    );
+    shieldGradient.addColorStop(0, 'rgba(37, 99, 235, 0.04)');
+    shieldGradient.addColorStop(0.75, `rgba(56, 189, 248, ${(0.12 + shieldPulse * 0.08).toFixed(2)})`);
+    shieldGradient.addColorStop(1, 'rgba(0, 229, 255, 0.28)');
+
+    ctx.save();
+    traceNodeShape(ctx, node.x, node.y, shieldRadius, shape);
+    ctx.fillStyle = shieldGradient;
+    ctx.fill();
+    ctx.strokeStyle = `rgba(56, 189, 248, ${(0.55 + shieldPulse * 0.28).toFixed(2)})`;
+    ctx.lineWidth = 1.75;
     ctx.stroke();
+    ctx.restore();
+  }
+
+  // Shield deflection flash when a protected node absorbs an attack
+  if (!isDestroyed && node.shieldHitTimer > 0) {
+    const hitAlpha = Math.min(1, node.shieldHitTimer / 0.45);
+    ctx.save();
+    traceNodeShape(ctx, node.x, node.y, node.radius + 8 + (1 - hitAlpha) * 5, shape);
+    ctx.strokeStyle = `rgba(186, 230, 253, ${(0.9 * hitAlpha).toFixed(2)})`;
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+    ctx.restore();
   }
 
   // Node body
@@ -578,6 +608,19 @@ export function drawNetworkNode(ctx, node, elapsedTime = 0) {
   ctx.fillRect(node.x - metrics.width / 2 - padX, labelY - 11, metrics.width + padX * 2, 15);
   ctx.fillStyle = isEntry && state === 'healthy' ? '#fda4af' : palette.labelColor;
   ctx.fillText(node.label, node.x, labelY);
+
+  // Protection level / defense value badge on non-destroyed nodes with defense > 0
+  const defenseValue = typeof node.getDefenseValue === 'function' ? node.getDefenseValue() : node.defense || 0;
+  if (!isDestroyed && defenseValue > 0) {
+    const defText = `DEF ${defenseValue}`;
+    ctx.font = '600 10px ui-monospace, "Cascadia Code", Consolas, monospace';
+    const defMetrics = ctx.measureText(defText);
+    const defY = labelY + 14;
+    ctx.fillStyle = 'rgba(7, 24, 52, 0.88)';
+    ctx.fillRect(node.x - defMetrics.width / 2 - 5, defY - 9, defMetrics.width + 10, 13);
+    ctx.fillStyle = COLORS.cyan;
+    ctx.fillText(defText, node.x, defY);
+  }
 
   ctx.restore();
 }
