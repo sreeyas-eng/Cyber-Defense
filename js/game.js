@@ -134,7 +134,16 @@ export class Game {
       this.eventBus.on('input:selectNextNode', () => this.selectAdjacentNode(1)),
       this.eventBus.on('input:selectPrevNode', () => this.selectAdjacentNode(-1)),
       this.eventBus.on('input:selectNodeIndex', ({ index }) => this.selectNodeByIndex(index)),
-      this.eventBus.on('input:deselectNode', () => this.deselectCurrentNode())
+      this.eventBus.on('input:deselectNode', () => this.deselectCurrentNode()),
+      this.eventBus.on('threat:reachedNode', ({ node }) => {
+        if (node) {
+          node.setUnderAttack(true, 0.75);
+          this.syncUI();
+        }
+      }),
+      this.eventBus.on('threat:reachedCore', ({ threat, node }) =>
+        this.handleThreatReachedCore(threat, node)
+      )
     );
   }
 
@@ -180,7 +189,7 @@ export class Game {
 
     this.network.loadTopology(level.topology);
     this.firewallManager.reset();
-    this.enemyManager.reset();
+    this.enemyManager.loadWaves(level.waves, level.threatConfig);
 
     this.difficulty = this.config.defaultDifficulty;
     this.deltaTime = 0;
@@ -297,7 +306,7 @@ export class Game {
 
     this.network.loadTopology(next.topology);
     this.firewallManager.reset();
-    this.enemyManager.reset();
+    this.enemyManager.loadWaves(next.waves, next.threatConfig);
 
     return this.setState(GAME_STATES.PLAYING, { level: next.id });
   }
@@ -512,6 +521,28 @@ export class Game {
   }
 
   /**
+   * Handle a cyber threat reaching the target core node.
+   * @param {import('./enemies.js').CyberThreat} threat
+   * @param {import('./network.js').NetworkNode | null} node
+   */
+  handleThreatReachedCore(threat, node) {
+    if (!this.stateManager.is(GAME_STATES.PLAYING) || !threat) return;
+
+    const damage = threat.attackStrength ?? threat.damage ?? 0;
+    if (node) {
+      node.takeDamage(damage);
+      node.setUnderAttack(true, 0.9);
+    }
+
+    this.player.takeDamage(damage);
+    this.syncUI();
+
+    if (this.player.integrity <= 0) {
+      this.triggerGameOver();
+    }
+  }
+
+  /**
    * Synchronize HUD, control panel, and overlay UI with current game state.
    */
   syncUI() {
@@ -624,9 +655,21 @@ export class Game {
       this.ui.updateTimer(wholeSecond);
     }
 
-    this.network.update(deltaTime);
+    const networkAlertExpired = this.network.update(deltaTime);
     this.firewallManager.update(deltaTime);
-    this.enemyManager.update(deltaTime);
+    this.enemyManager.update(deltaTime, this.network);
+
+    if (networkAlertExpired && this.stateManager.is(GAME_STATES.PLAYING)) {
+      this.syncUI();
+    }
+
+    if (
+      this.stateManager.is(GAME_STATES.PLAYING) &&
+      this.player.integrity > 0 &&
+      this.enemyManager.areAllWavesCleared()
+    ) {
+      this.completeLevel();
+    }
   }
 
   /**

@@ -1,5 +1,5 @@
 import { COLORS, createId } from './utils.js';
-import { drawGlowEffect } from './renderer.js';
+import { drawGlowEffect, drawNodeHealthBar } from './renderer.js';
 
 export const THREAT_TYPES = Object.freeze({
   MALWARE: 'malware',
@@ -8,58 +8,58 @@ export const THREAT_TYPES = Object.freeze({
   RANSOMWARE: 'ransomware',
 });
 
+/**
+ * Threat presets displayed in distinct red and orange cyber threat hues.
+ */
 export const THREAT_PRESETS = Object.freeze({
   [THREAT_TYPES.MALWARE]: Object.freeze({
     speed: 65,
     maxHealth: 40,
-    damage: 10,
+    attackStrength: 10,
     reward: 15,
-    radius: 7,
-    color: '#f97316',
+    radius: 8,
+    color: '#ff6b1a',
+    coreColor: '#fed7aa',
   }),
   [THREAT_TYPES.DDOS]: Object.freeze({
     speed: 95,
     maxHealth: 25,
-    damage: 6,
+    attackStrength: 6,
     reward: 10,
-    radius: 6,
-    color: '#ef4444',
+    radius: 7,
+    color: '#ff2e4c',
+    coreColor: '#fecdd3',
   }),
   [THREAT_TYPES.WORM]: Object.freeze({
-    speed: 75,
-    maxHealth: 60,
-    damage: 14,
+    speed: 78,
+    maxHealth: 55,
+    attackStrength: 14,
     reward: 20,
-    radius: 8,
-    color: '#eab308',
+    radius: 9,
+    color: '#fb923c',
+    coreColor: '#ffedd5',
   }),
   [THREAT_TYPES.RANSOMWARE]: Object.freeze({
-    speed: 45,
-    maxHealth: 120,
-    damage: 25,
+    speed: 48,
+    maxHealth: 110,
+    attackStrength: 22,
     reward: 35,
-    radius: 10,
-    color: '#ec4899',
+    radius: 11,
+    color: '#dc2626',
+    coreColor: '#fca5a5',
   }),
 });
+
+const DEFAULT_MAX_ACTIVE_THREATS = 20;
+const MIN_SPAWN_INTERVAL = 0.4;
+const MAX_POOL_SIZE = 32;
 
 /**
  * Reusable data structure representing an incoming cyber threat packet.
  */
 export class CyberThreat {
   /**
-   * @param {object} config
-   * @param {string} [config.id]
-   * @param {string} [config.type='malware']
-   * @param {number} [config.x=0]
-   * @param {number} [config.y=0]
-   * @param {number} [config.speed]
-   * @param {number} [config.maxHealth]
-   * @param {number} [config.damage]
-   * @param {number} [config.reward]
-   * @param {number} [config.radius]
-   * @param {string} [config.color]
-   * @param {string[]} [config.path=[]]
+   * @param {object} [config]
    */
   constructor(config = {}) {
     this.id = config.id || createId('threat');
@@ -74,19 +74,28 @@ export class CyberThreat {
     const type = config.type || THREAT_TYPES.MALWARE;
     const preset = THREAT_PRESETS[type] || THREAT_PRESETS[THREAT_TYPES.MALWARE];
 
+    if (config.id) {
+      this.id = config.id;
+    } else if (!this.id || config.assignNewId) {
+      this.id = createId('threat');
+    }
+
     this.type = type;
     this.x = config.x ?? 0;
     this.y = config.y ?? 0;
-    this.speed = config.speed ?? preset.speed;
-    this.maxHealth = config.maxHealth ?? preset.maxHealth;
+    this.speed = Math.max(10, config.speed ?? preset.speed);
+    this.maxHealth = Math.max(1, config.maxHealth ?? preset.maxHealth);
     this.health = this.maxHealth;
-    this.damage = config.damage ?? preset.damage;
+    this.attackStrength = Math.max(1, config.attackStrength ?? config.damage ?? preset.attackStrength);
+    this.damage = this.attackStrength;
     this.reward = config.reward ?? preset.reward;
     this.radius = config.radius ?? preset.radius;
     this.color = config.color ?? preset.color ?? COLORS.danger;
+    this.coreColor = config.coreColor ?? preset.coreColor ?? '#fecdd3';
 
     this.path = Array.isArray(config.path) ? [...config.path] : [];
-    this.pathIndex = 0;
+    this.pathIndex = config.pathIndex ?? (this.path.length > 1 ? 1 : 0);
+    this.angle = 0;
 
     this.active = true;
     this.neutralized = false;
@@ -96,10 +105,11 @@ export class CyberThreat {
   /**
    * Assign a route of node identifiers for the threat to traverse.
    * @param {string[]} nodeIds
+   * @param {number} [startIndex=0]
    */
-  setPath(nodeIds) {
+  setPath(nodeIds, startIndex = 0) {
     this.path = Array.isArray(nodeIds) ? [...nodeIds] : [];
-    this.pathIndex = 0;
+    this.pathIndex = startIndex;
   }
 
   /**
@@ -117,6 +127,61 @@ export class CyberThreat {
   advanceWaypoint() {
     this.pathIndex += 1;
     return this.getNextTargetId();
+  }
+
+  /**
+   * Move smoothly toward the next node along the threat's path using delta time.
+   * @param {number} dt
+   * @param {import('./network.js').Network} network
+   * @param {(threat: CyberThreat, node: import('./network.js').NetworkNode) => void} [onReachNode]
+   */
+  updateMovement(dt, network, onReachNode) {
+    if (!this.isAlive() || !network || dt <= 0) return;
+
+    let remainingDistance = this.speed * dt;
+
+    while (remainingDistance > 0 && this.isAlive()) {
+      const targetId = this.getNextTargetId();
+      if (!targetId) {
+        this.active = false;
+        break;
+      }
+
+      const targetNode = network.getNodeById(targetId);
+      if (!targetNode) {
+        this.active = false;
+        break;
+      }
+
+      const dx = targetNode.x - this.x;
+      const dy = targetNode.y - this.y;
+      const dist = Math.hypot(dx, dy);
+
+      if (dist > 0.001) {
+        this.angle = Math.atan2(dy, dx);
+      }
+
+      if (dist <= remainingDistance) {
+        this.x = targetNode.x;
+        this.y = targetNode.y;
+        remainingDistance -= dist;
+
+        if (typeof onReachNode === 'function') {
+          onReachNode(this, targetNode);
+        }
+
+        const nextTargetId = this.advanceWaypoint();
+        if (!nextTargetId) {
+          this.reachedCore = true;
+          this.active = false;
+          break;
+        }
+      } else {
+        this.x += (dx / dist) * remainingDistance;
+        this.y += (dy / dist) * remainingDistance;
+        remainingDistance = 0;
+      }
+    }
   }
 
   /**
@@ -141,14 +206,15 @@ export class CyberThreat {
    * @returns {boolean}
    */
   isAlive() {
-    return this.active && !this.neutralized && this.health > 0;
+    return this.active && !this.neutralized && !this.reachedCore && this.health > 0;
   }
 }
 
 export { CyberThreat as CyberAttack };
 
 /**
- * Manages cyberattack waves, spawning, and active threat entities.
+ * Manages cyberattack wave scheduling, entry-point spawning, delta-time movement,
+ * reusable threat pooling, and cleanup of inactive threats.
  */
 export class EnemyManager {
   /**
@@ -158,23 +224,96 @@ export class EnemyManager {
   constructor({ eventBus = null } = {}) {
     /** @type {CyberThreat[]} */
     this.enemies = [];
+    /** @type {CyberThreat[]} */
+    this._pool = [];
     this.eventBus = eventBus;
+
+    this.waves = [];
+    this.waveIndex = 0;
+    this.waveSpawned = 0;
+    this.spawnTimer = 0;
+    this.waveDelayTimer = 0;
+    this.spawnCounter = 0;
+
+    this.levelConfig = {
+      speedMultiplier: 1,
+      healthMultiplier: 1,
+      attackMultiplier: 1,
+      maxActiveThreats: DEFAULT_MAX_ACTIVE_THREATS,
+      waveDelay: 2.0,
+    };
   }
 
   /**
-   * Remove all active threats.
+   * Clear active threats and reset wave timers (retaining reusable threat pool).
    */
   reset() {
+    for (const threat of this.enemies) {
+      this.releaseToPool(threat);
+    }
     this.enemies = [];
+    this.waves = [];
+    this.waveIndex = 0;
+    this.waveSpawned = 0;
+    this.spawnTimer = 0;
+    this.waveDelayTimer = 0;
+    this.spawnCounter = 0;
   }
 
   /**
-   * Create and register a new cyber threat entity.
+   * Configure wave schedule and threat multipliers for the active level.
+   * @param {Array<object>} [waves=[]]
+   * @param {object} [threatConfig={}]
+   */
+  loadWaves(waves = [], threatConfig = {}) {
+    this.reset();
+    this.waves = Array.isArray(waves) ? waves.map((wave) => ({ ...wave })) : [];
+    this.levelConfig = {
+      speedMultiplier: threatConfig.speedMultiplier ?? 1,
+      healthMultiplier: threatConfig.healthMultiplier ?? 1,
+      attackMultiplier: threatConfig.attackMultiplier ?? 1,
+      maxActiveThreats: Math.max(1, threatConfig.maxActiveThreats ?? DEFAULT_MAX_ACTIVE_THREATS),
+      waveDelay: Math.max(0.5, threatConfig.waveDelay ?? 2.0),
+    };
+    this.spawnTimer = threatConfig.initialDelay ?? 0.6;
+  }
+
+  /**
+   * Store an inactive threat object in the internal pool for reuse.
+   * @param {CyberThreat} threat
+   */
+  releaseToPool(threat) {
+    if (threat && this._pool.length < MAX_POOL_SIZE) {
+      threat.active = false;
+      this._pool.push(threat);
+    }
+  }
+
+  /**
+   * Acquire a reusable CyberThreat instance from the pool or allocate a new one.
    * @param {object} config
    * @returns {CyberThreat}
    */
-  spawn(config) {
-    const threat = new CyberThreat(config);
+  acquireThreat(config) {
+    if (this._pool.length > 0) {
+      const reused = this._pool.pop();
+      reused.reset({ ...config, assignNewId: true });
+      return reused;
+    }
+    return new CyberThreat(config);
+  }
+
+  /**
+   * Create and register a new cyber threat entity (respecting active threat cap).
+   * @param {object} config
+   * @returns {CyberThreat | null}
+   */
+  spawn(config = {}) {
+    if (this.enemies.length >= this.levelConfig.maxActiveThreats) {
+      return null;
+    }
+
+    const threat = this.acquireThreat(config);
     this.enemies.push(threat);
 
     if (this.eventBus) {
@@ -182,6 +321,59 @@ export class EnemyManager {
     }
 
     return threat;
+  }
+
+  /**
+   * Spawn the next threat from a wave definition at a designated network entry node.
+   * @param {object} wave
+   * @param {import('./network.js').Network} network
+   * @returns {CyberThreat | null}
+   */
+  spawnFromWave(wave, network) {
+    if (!network || this.enemies.length >= this.levelConfig.maxActiveThreats) {
+      return null;
+    }
+
+    const entryNodes = network.getEntryNodes();
+    if (entryNodes.length === 0) {
+      return null;
+    }
+
+    const coreNodes = network.getCoreNodes();
+    const targetNode = coreNodes[0] || network.nodes[network.nodes.length - 1];
+    if (!targetNode) {
+      return null;
+    }
+
+    const explicitEntry = wave.entryNodeId ? network.getNodeById(wave.entryNodeId) : null;
+    const entryNode = explicitEntry || entryNodes[this.spawnCounter % entryNodes.length];
+
+    const path = network.findPath(entryNode.id, targetNode.id, this.spawnCounter);
+    if (path.length === 0) {
+      return null;
+    }
+
+    const type = wave.threatType || THREAT_TYPES.MALWARE;
+    const preset = THREAT_PRESETS[type] || THREAT_PRESETS[THREAT_TYPES.MALWARE];
+
+    const speed = Math.round((wave.speed ?? preset.speed) * this.levelConfig.speedMultiplier);
+    const maxHealth = Math.round((wave.health ?? preset.maxHealth) * this.levelConfig.healthMultiplier);
+    const attackStrength = Math.round(
+      (wave.attackStrength ?? preset.attackStrength) * this.levelConfig.attackMultiplier
+    );
+
+    this.spawnCounter += 1;
+
+    return this.spawn({
+      type,
+      x: entryNode.x,
+      y: entryNode.y,
+      speed,
+      maxHealth,
+      attackStrength,
+      path,
+      pathIndex: path.length > 1 ? 1 : 0,
+    });
   }
 
   /**
@@ -193,50 +385,174 @@ export class EnemyManager {
   }
 
   /**
-   * Update all active cyber threats per frame.
-   * @param {number} _dt
+   * Check whether all configured waves have finished spawning and no threats remain active.
+   * @returns {boolean}
    */
-  update(_dt) {
-    // Placeholder for future threat movement and pathfinding updates.
+  areAllWavesCleared() {
+    return this.waves.length > 0 && this.waveIndex >= this.waves.length && this.enemies.length === 0;
   }
 
   /**
-   * Render all active cyber threats with red cyberattack indicators.
+   * Advance wave spawning timers, update delta-time movement, and remove inactive threats.
+   * @param {number} dt
+   * @param {import('./network.js').Network | null} [network=null]
+   */
+  update(dt, network = null) {
+    if (dt <= 0) return;
+
+    this.updateWaveSpawning(dt, network);
+    this.updateThreatMovement(dt, network);
+    this.cleanupInactiveThreats();
+  }
+
+  /**
+   * Process configurable wave spawn intervals without exceeding active threat limits.
+   * @param {number} dt
+   * @param {import('./network.js').Network | null} network
+   */
+  updateWaveSpawning(dt, network) {
+    if (!network || this.waveIndex >= this.waves.length) {
+      return;
+    }
+
+    if (this.waveDelayTimer > 0) {
+      this.waveDelayTimer = Math.max(0, this.waveDelayTimer - dt);
+      return;
+    }
+
+    const currentWave = this.waves[this.waveIndex];
+    const targetCount = currentWave.count ?? 0;
+
+    if (this.waveSpawned >= targetCount) {
+      this.waveIndex += 1;
+      this.waveSpawned = 0;
+      if (this.waveIndex < this.waves.length) {
+        this.waveDelayTimer = this.waves[this.waveIndex].delay ?? this.levelConfig.waveDelay;
+      }
+      return;
+    }
+
+    this.spawnTimer -= dt;
+    if (this.spawnTimer <= 0) {
+      const interval = Math.max(MIN_SPAWN_INTERVAL, currentWave.interval ?? 1.5);
+      const spawned = this.spawnFromWave(currentWave, network);
+      if (spawned) {
+        this.waveSpawned += 1;
+        this.spawnTimer = interval;
+      } else {
+        // Retry shortly if throttled by maxActiveThreats cap
+        this.spawnTimer = 0.25;
+      }
+    }
+  }
+
+  /**
+   * Advance all active threats smoothly along their network paths.
+   * @param {number} dt
+   * @param {import('./network.js').Network | null} network
+   */
+  updateThreatMovement(dt, network) {
+    if (!network) return;
+
+    for (const threat of this.enemies) {
+      if (!threat.isAlive()) continue;
+
+      threat.updateMovement(dt, network, (movedThreat, node) => {
+        if (movedThreat.pathIndex >= movedThreat.path.length - 1) {
+          if (this.eventBus) {
+            this.eventBus.emit('threat:reachedCore', { threat: movedThreat, node });
+          }
+        } else if (this.eventBus) {
+          this.eventBus.emit('threat:reachedNode', { threat: movedThreat, node });
+        }
+      });
+    }
+  }
+
+  /**
+   * Remove inactive/neutralized/completed threats and recycle them into the object pool.
+   */
+  cleanupInactiveThreats() {
+    if (this.enemies.length === 0) return;
+
+    const active = [];
+    for (const threat of this.enemies) {
+      if (threat.isAlive()) {
+        active.push(threat);
+      } else {
+        this.releaseToPool(threat);
+        if (this.eventBus) {
+          this.eventBus.emit('threat:removed', { threat });
+        }
+      }
+    }
+    this.enemies = active;
+  }
+
+  /**
+   * Render all active cyber threats as glowing red or orange digital objects.
    * @param {CanvasRenderingContext2D} ctx
    * @param {number} [elapsedTime=0]
    */
   render(ctx, elapsedTime = 0) {
     if (!ctx || this.enemies.length === 0) return;
 
-    const pulse = 0.5 + 0.5 * Math.sin(elapsedTime * 5);
+    const pulse = 0.5 + 0.5 * Math.sin(elapsedTime * 5.5);
     ctx.save();
 
     for (const threat of this.enemies) {
       if (!threat.isAlive()) continue;
+
+      const glowColor =
+        threat.color === '#ff6b1a' || threat.color === '#fb923c'
+          ? 'rgba(255, 115, 29, 0.45)'
+          : 'rgba(255, 46, 76, 0.48)';
 
       drawGlowEffect(
         ctx,
         threat.x,
         threat.y,
         1,
-        threat.radius * 2.4,
-        'rgba(255, 59, 92, 0.45)',
-        'rgba(255, 59, 92, 0)'
+        threat.radius * 2.5,
+        glowColor,
+        'rgba(255, 46, 76, 0)'
       );
 
-      // Diamond threat silhouette
+      // Directional digital diamond/chevron packet
+      ctx.save();
+      ctx.translate(threat.x, threat.y);
+      ctx.rotate(threat.angle);
+
       const r = threat.radius;
       ctx.beginPath();
-      ctx.moveTo(threat.x, threat.y - r);
-      ctx.lineTo(threat.x + r, threat.y);
-      ctx.lineTo(threat.x, threat.y + r);
-      ctx.lineTo(threat.x - r, threat.y);
+      ctx.moveTo(r * 1.25, 0);
+      ctx.lineTo(-r * 0.55, -r * 0.85);
+      ctx.lineTo(-r * 0.25, 0);
+      ctx.lineTo(-r * 0.55, r * 0.85);
       ctx.closePath();
+
       ctx.fillStyle = threat.color || COLORS.danger;
       ctx.fill();
       ctx.lineWidth = 1.5;
-      ctx.strokeStyle = `rgba(255, 210, 218, ${(0.55 + pulse * 0.4).toFixed(2)})`;
+      ctx.strokeStyle = `rgba(255, 224, 210, ${(0.58 + pulse * 0.38).toFixed(2)})`;
       ctx.stroke();
+
+      // Inner bright core pixel
+      ctx.beginPath();
+      ctx.arc(0, 0, Math.max(2, r * 0.28), 0, Math.PI * 2);
+      ctx.fillStyle = threat.coreColor || '#fecdd3';
+      ctx.fill();
+
+      ctx.restore();
+
+      // Mini health bar above damaged threats
+      if (threat.health < threat.maxHealth) {
+        drawNodeHealthBar(ctx, threat.x, threat.y - threat.radius - 10, threat.health, threat.maxHealth, {
+          width: 24,
+          height: 3,
+          fillColor: threat.color || COLORS.danger,
+        });
+      }
     }
 
     ctx.restore();

@@ -75,6 +75,7 @@ export class NetworkNode {
 
     this.isProtected = Boolean(isProtected);
     this.underAttack = Boolean(underAttack);
+    this.underAttackTimer = 0;
     this.hovered = false;
     this.selected = false;
     this.invalidFlashTimer = 0;
@@ -220,13 +221,16 @@ export class NetworkNode {
   /**
    * Toggle active attack alert status (ignored if destroyed).
    * @param {boolean} active
+   * @param {number} [duration=0] - Optional auto-clear duration in seconds.
    */
-  setUnderAttack(active) {
+  setUnderAttack(active, duration = 0) {
     if (this.isDestroyed()) {
       this.underAttack = false;
+      this.underAttackTimer = 0;
       return;
     }
     this.underAttack = Boolean(active);
+    this.underAttackTimer = active && duration > 0 ? duration : 0;
   }
 
   /**
@@ -296,6 +300,7 @@ export class NetworkNode {
     this.compromised = false;
     this.isProtected = false;
     this.underAttack = false;
+    this.underAttackTimer = 0;
     this.hovered = false;
     this.selected = false;
     this.invalidFlashTimer = 0;
@@ -352,6 +357,65 @@ export class Network {
    */
   getNodeById(id) {
     return this.nodeMap.get(id);
+  }
+
+  /**
+   * Return all designated entry nodes in the current topology.
+   * @returns {NetworkNode[]}
+   */
+  getEntryNodes() {
+    return this.nodes.filter((node) => node.type === NODE_TYPES.ENTRY);
+  }
+
+  /**
+   * Return all core destination nodes in the current topology.
+   * @returns {NetworkNode[]}
+   */
+  getCoreNodes() {
+    return this.nodes.filter((node) => node.type === NODE_TYPES.CORE);
+  }
+
+  /**
+   * Compute a shortest node-ID path from startId to targetId using BFS.
+   * Supports branchOffset so equal-length parallel routes can be varied across threats.
+   * @param {string} startId
+   * @param {string} targetId
+   * @param {number} [branchOffset=0]
+   * @returns {string[]}
+   */
+  findPath(startId, targetId, branchOffset = 0) {
+    if (!startId || !targetId || !this.nodeMap.has(startId) || !this.nodeMap.has(targetId)) {
+      return [];
+    }
+    if (startId === targetId) {
+      return [startId];
+    }
+
+    const queue = [[startId]];
+    const visited = new Set([startId]);
+
+    while (queue.length > 0) {
+      const path = queue.shift();
+      const currentId = path[path.length - 1];
+      const currentNode = this.getNodeById(currentId);
+      if (!currentNode) continue;
+
+      const neighbors = currentNode.getNeighbors();
+      const count = neighbors.length;
+      for (let i = 0; i < count; i += 1) {
+        const neighborId = neighbors[(i + branchOffset) % count];
+        if (visited.has(neighborId)) continue;
+
+        const nextPath = [...path, neighborId];
+        if (neighborId === targetId) {
+          return nextPath;
+        }
+        visited.add(neighborId);
+        queue.push(nextPath);
+      }
+    }
+
+    return [];
   }
 
   /**
@@ -535,17 +599,33 @@ export class Network {
    * Update network state per frame.
    * @param {number} dt
    */
+  /**
+   * Update network state per frame.
+   * @param {number} dt
+   * @returns {boolean} True if any node's under-attack status expired this frame.
+   */
   update(dt) {
-    // Ensure destroyed nodes never remain selected or hovered, and tick invalid flash timers.
+    let alertExpired = false;
+
+    // Tick node timers and ensure destroyed nodes never remain selected or hovered.
     for (const node of this.nodes) {
       if (node.invalidFlashTimer > 0) {
         node.invalidFlashTimer = Math.max(0, node.invalidFlashTimer - dt);
+      }
+      if (node.underAttackTimer > 0) {
+        node.underAttackTimer = Math.max(0, node.underAttackTimer - dt);
+        if (node.underAttackTimer === 0) {
+          node.underAttack = false;
+          alertExpired = true;
+        }
       }
       if (node.isDestroyed()) {
         node.selected = false;
         node.hovered = false;
       }
     }
+
+    return alertExpired;
   }
 
   /**

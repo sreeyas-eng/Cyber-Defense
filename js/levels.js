@@ -86,6 +86,14 @@ export const LEVELS = Object.freeze([
     startingResources: 100,
     coreIntegrity: 100,
     difficultyMultiplier: 1.0,
+    threatConfig: {
+      speedMultiplier: 1.0,
+      healthMultiplier: 1.0,
+      attackMultiplier: 1.0,
+      maxActiveThreats: 10,
+      initialDelay: 0.8,
+      waveDelay: 2.5,
+    },
     topology: createLevelTopology({
       nodes: [
         { id: 'l1-entry-1', label: 'Ingress-A', x: 180, y: 360, type: 'entry', shape: 'circle', maxHealth: 100 },
@@ -103,8 +111,8 @@ export const LEVELS = Object.freeze([
       ],
     }),
     waves: [
-      { wave: 1, threatType: 'malware', count: 5, interval: 1.5 },
-      { wave: 2, threatType: 'ddos', count: 8, interval: 1.1 },
+      { wave: 1, threatType: 'malware', count: 4, interval: 1.9, entryNodeId: 'l1-entry-1' },
+      { wave: 2, threatType: 'ddos', count: 5, interval: 1.4, entryNodeId: 'l1-entry-1', delay: 2.5 },
     ],
   },
   {
@@ -114,6 +122,14 @@ export const LEVELS = Object.freeze([
     startingResources: 140,
     coreIntegrity: 100,
     difficultyMultiplier: 1.25,
+    threatConfig: {
+      speedMultiplier: 1.15,
+      healthMultiplier: 1.15,
+      attackMultiplier: 1.15,
+      maxActiveThreats: 14,
+      initialDelay: 0.7,
+      waveDelay: 2.2,
+    },
     topology: createLevelTopology({
       nodes: [
         { id: 'l2-entry-1', label: 'Ingress-N', x: 160, y: 210, type: 'entry', shape: 'circle', maxHealth: 100 },
@@ -135,9 +151,9 @@ export const LEVELS = Object.freeze([
       ],
     }),
     waves: [
-      { wave: 1, threatType: 'malware', count: 6, interval: 1.3 },
-      { wave: 2, threatType: 'worm', count: 6, interval: 1.2 },
-      { wave: 3, threatType: 'ddos', count: 10, interval: 0.9 },
+      { wave: 1, threatType: 'malware', count: 5, interval: 1.5 },
+      { wave: 2, threatType: 'worm', count: 5, interval: 1.4, delay: 2.2 },
+      { wave: 3, threatType: 'ddos', count: 8, interval: 1.0, delay: 2.0 },
     ],
   },
   {
@@ -147,6 +163,14 @@ export const LEVELS = Object.freeze([
     startingResources: 180,
     coreIntegrity: 100,
     difficultyMultiplier: 1.5,
+    threatConfig: {
+      speedMultiplier: 1.25,
+      healthMultiplier: 1.3,
+      attackMultiplier: 1.25,
+      maxActiveThreats: 18,
+      initialDelay: 0.6,
+      waveDelay: 2.0,
+    },
     topology: createLevelTopology({
       nodes: [
         { id: 'l3-entry-1', label: 'Edge-Alpha', x: 150, y: 185, type: 'entry', shape: 'circle', maxHealth: 100 },
@@ -172,10 +196,10 @@ export const LEVELS = Object.freeze([
       ],
     }),
     waves: [
-      { wave: 1, threatType: 'worm', count: 8, interval: 1.1 },
-      { wave: 2, threatType: 'ddos', count: 12, interval: 0.8 },
-      { wave: 3, threatType: 'ransomware', count: 6, interval: 1.4 },
-      { wave: 4, threatType: 'ransomware', count: 8, interval: 1.1 },
+      { wave: 1, threatType: 'worm', count: 6, interval: 1.3 },
+      { wave: 2, threatType: 'ddos', count: 9, interval: 0.9, delay: 2.0 },
+      { wave: 3, threatType: 'ransomware', count: 4, interval: 1.6, delay: 2.2 },
+      { wave: 4, threatType: 'ransomware', count: 6, interval: 1.3, delay: 2.2 },
     ],
   },
 ]);
