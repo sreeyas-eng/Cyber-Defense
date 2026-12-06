@@ -154,7 +154,29 @@
         </section>
 
         <div class="control-actions-meta">
-          <span class="difficulty-chip">Difficulty: <strong id="hud-difficulty">Normal</strong></span>
+          <div class="meta-status-group">
+            <span class="difficulty-chip">Difficulty: <strong id="hud-difficulty">Normal</strong></span>
+            <div class="audio-controls" role="group" aria-label="Audio Settings">
+              <button
+                type="button"
+                class="btn btn-audio"
+                id="btn-mute"
+                data-action="ui:muteToggle"
+                aria-pressed="false"
+              >
+                Audio: On
+              </button>
+              <input
+                type="range"
+                id="audio-volume-slider"
+                min="0"
+                max="100"
+                value="70"
+                aria-label="Master Volume"
+              />
+              <span class="audio-volume-value" id="audio-volume-label">70%</span>
+            </div>
+          </div>
           <div class="control-actions">
             <button type="button" class="btn btn-launch" id="btn-launch-wave" data-action="ui:launchWave" disabled>
               Launch Wave

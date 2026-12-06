@@ -18,6 +18,7 @@ import { BlockerManager } from './blockers.js';
 import { LevelManager } from './levels.js';
 import { SCORE_RULES, ScoreManager, calculatePerformanceRating } from './scoring.js';
 import { GameTimer } from './timer.js';
+import { AudioManager, SOUND_EFFECTS } from './audio.js';
 import { UI } from './ui.js';
 
 export { GAME_STATES, GameStateManager } from './state.js';
@@ -83,6 +84,7 @@ export class Game {
       eventBus: this.eventBus,
     });
     this.timer = new GameTimer({ eventBus: this.eventBus });
+    this.audioManager = new AudioManager({ eventBus: this.eventBus });
     this.ui = new UI({ eventBus: this.eventBus });
 
     this.difficulty = this.config.defaultDifficulty;
@@ -140,11 +142,24 @@ export class Game {
           if (to !== GAME_STATES.MENU) {
             this.enemyManager.stopSpawning();
           }
+          if (to === GAME_STATES.LEVEL_COMPLETE) {
+            this.audioManager.play(SOUND_EFFECTS.LEVEL_COMPLETE);
+          } else if (to === GAME_STATES.GAME_OVER) {
+            this.audioManager.play(SOUND_EFFECTS.GAME_OVER);
+          } else if (to === GAME_STATES.VICTORY) {
+            this.audioManager.play(SOUND_EFFECTS.VICTORY);
+          }
         }
         this.syncUI();
       }),
       this.eventBus.on('level:loaded', () => this.syncUI()),
       this.eventBus.on('progression:updated', () => this.syncUI()),
+      this.eventBus.on('audio:changed', () => this.syncUI()),
+      this.eventBus.on('ui:buttonClick', () => this.audioManager.play(SOUND_EFFECTS.BUTTON_CLICK)),
+      this.eventBus.on('ui:muteToggle', () => this.audioManager.toggleMute()),
+      this.eventBus.on('ui:volumeChange', (payload) =>
+        this.audioManager.setMasterVolume(payload?.volume)
+      ),
       this.eventBus.on('ui:start', () => this.startGame()),
       this.eventBus.on('ui:playAgain', () => this.playAgain()),
       this.eventBus.on('ui:selectLevel', (payload) => this.selectAndStartLevel(payload?.levelIndex)),
@@ -158,8 +173,29 @@ export class Game {
       this.eventBus.on('ui:nextLevel', () => this.advanceLevel()),
       this.eventBus.on('ui:reset', () => this.restartCurrentRun()),
       this.eventBus.on('ui:menu', () => this.returnToMenu()),
-      this.eventBus.on('node:selected', () => this.syncUI()),
+      this.eventBus.on('node:selected', () => {
+        this.audioManager.play(SOUND_EFFECTS.NODE_SELECT);
+        this.syncUI();
+      }),
       this.eventBus.on('node:cleared', () => this.syncUI()),
+      this.eventBus.on('node:destroyed', () => this.audioManager.play(SOUND_EFFECTS.NODE_DESTROYED)),
+      this.eventBus.on('firewall:deployed', () =>
+        this.audioManager.play(SOUND_EFFECTS.FIREWALL_ALLOCATE)
+      ),
+      this.eventBus.on('firewall:upgraded', () =>
+        this.audioManager.play(SOUND_EFFECTS.FIREWALL_ALLOCATE)
+      ),
+      this.eventBus.on('firewall:downgraded', () =>
+        this.audioManager.play(SOUND_EFFECTS.FIREWALL_ALLOCATE)
+      ),
+      this.eventBus.on('firewall:removed', () =>
+        this.audioManager.play(SOUND_EFFECTS.FIREWALL_ALLOCATE)
+      ),
+      this.eventBus.on('action:invalid', ({ tone } = {}) => {
+        if (tone === 'danger') {
+          this.audioManager.play(SOUND_EFFECTS.INVALID_ACTION);
+        }
+      }),
       this.eventBus.on('input:pauseToggle', () => this.togglePause()),
       this.eventBus.on('input:reset', () => {
         if (!this.stateManager.is(GAME_STATES.MENU)) {
@@ -1086,13 +1122,19 @@ export class Game {
     } else if (node.type !== 'core') {
       if (mitigated && blockedDamage > 0) {
         this.scoreManager.awardNodeDefense(levelId, threat, node, blockedDamage);
-      } else if (!mitigated) {
-        this.scoreManager.applyFailedDefensePenalty(levelId, {
-          key: `unmitigatedHit:${threat.id}:${node.id}`,
-          amount: SCORE_RULES.unmitigatedHitPenalty,
-          reason: 'unmitigated_hit',
-        });
+        this.audioManager.play(SOUND_EFFECTS.DEFENSE_SUCCESS);
+      } else {
+        this.audioManager.play(SOUND_EFFECTS.ATTACK_IMPACT);
+        if (!mitigated) {
+          this.scoreManager.applyFailedDefensePenalty(levelId, {
+            key: `unmitigatedHit:${threat.id}:${node.id}`,
+            amount: SCORE_RULES.unmitigatedHitPenalty,
+            reason: 'unmitigated_hit',
+          });
+        }
       }
+    } else if (damage > 0) {
+      this.audioManager.play(SOUND_EFFECTS.ATTACK_IMPACT);
     }
 
     this.player.setScore(this.scoreManager.getTotalScore());
@@ -1176,6 +1218,7 @@ export class Game {
     const levelId = this.levelManager.getCurrentLevelNumber();
     const awarded = this.scoreManager.awardAttackPrevented(levelId, threat);
     if (awarded > 0) {
+      this.audioManager.play(SOUND_EFFECTS.DEFENSE_SUCCESS);
       this.player.recordDefendedAttack(0, 5);
       this.player.setScore(this.scoreManager.getTotalScore());
       this.syncUI();
@@ -1232,6 +1275,8 @@ export class Game {
       unlockedMaxLevel: this.levelManager.getUnlockedMaxLevel(),
       campaignStats: this.getCampaignVictoryStats(),
       awaitingWaveLaunch: this.enemyManager.isAwaitingLaunch(),
+      audioMuted: this.audioManager.isMuted(),
+      audioVolume: this.audioManager.getMasterVolume(),
       gameOverReason: this.gameOverReason,
       status: this.getState(),
     });
@@ -1271,6 +1316,7 @@ export class Game {
   destroy() {
     this.stop();
     this.inputManager.destroy();
+    this.audioManager.destroy();
     this.ui.destroy();
     this.unbindEvents();
     this.eventBus.clear();

@@ -113,6 +113,9 @@ export class UI {
     this.launchWaveBtnEl = document.getElementById('btn-launch-wave');
     this.pauseBtnEl = document.getElementById('btn-pause');
     this.restartBtnEl = document.getElementById('btn-restart');
+    this.muteBtnEl = document.getElementById('btn-mute');
+    this.volumeSliderEl = document.getElementById('audio-volume-slider');
+    this.volumeLabelEl = document.getElementById('audio-volume-label');
     this.overlayEl = document.getElementById('ui-overlay');
 
     this._abortController = null;
@@ -137,11 +140,25 @@ export class UI {
         if (!button || button.disabled || !this.eventBus) return;
         const action = button.getAttribute('data-action');
         if (action) {
+          if (action !== 'ui:muteToggle') {
+            this.eventBus.emit('ui:buttonClick', { action });
+          }
           const payload = {};
           if (button.dataset.levelIndex !== undefined) {
             payload.levelIndex = Number(button.dataset.levelIndex);
           }
           this.eventBus.emit(action, payload);
+        }
+      },
+      { signal: this._abortController.signal }
+    );
+
+    root.addEventListener(
+      'input',
+      (event) => {
+        const target = event.target;
+        if (target instanceof HTMLInputElement && target.id === 'audio-volume-slider' && this.eventBus) {
+          this.eventBus.emit('ui:volumeChange', { volume: Number(target.value) / 100 });
         }
       },
       { signal: this._abortController.signal }
@@ -211,6 +228,8 @@ export class UI {
     unlockedMaxLevel = 1,
     campaignStats = null,
     awaitingWaveLaunch = false,
+    audioMuted = false,
+    audioVolume = 0.7,
     gameOverReason = null,
     status,
   }) {
@@ -309,6 +328,19 @@ export class UI {
 
     if (this.restartBtnEl) {
       this.restartBtnEl.disabled = status === GAME_STATES.MENU;
+    }
+
+    if (this.muteBtnEl) {
+      this.muteBtnEl.setAttribute('aria-pressed', audioMuted ? 'true' : 'false');
+      this.muteBtnEl.textContent = audioMuted ? 'Muted' : 'Audio: On';
+    }
+
+    const volumePct = Math.round(Math.max(0, Math.min(1, audioVolume)) * 100);
+    if (this.volumeSliderEl && Number(this.volumeSliderEl.value) !== volumePct) {
+      this.volumeSliderEl.value = String(volumePct);
+    }
+    if (this.volumeLabelEl) {
+      this.volumeLabelEl.textContent = audioMuted ? 'Muted' : `${volumePct}%`;
     }
 
     this.renderOverlay(status, {

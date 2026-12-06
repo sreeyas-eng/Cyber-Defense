@@ -928,6 +928,52 @@ kbd {
   gap: 8px 12px;
 }
 
+.meta-status-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.audio-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  background-color: rgba(4, 10, 24, 0.72);
+  border: 1px solid rgba(56, 189, 248, 0.22);
+  border-radius: 6px;
+}
+
+.btn-audio {
+  padding: 4px 9px;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  min-width: 78px;
+}
+
+.btn-audio[aria-pressed="true"] {
+  border-color: rgba(255, 59, 92, 0.75);
+  color: #fecdd3;
+  background: rgba(58, 12, 26, 0.78);
+}
+
+#audio-volume-slider {
+  width: 68px;
+  height: 4px;
+  accent-color: var(--accent-cyan);
+  cursor: pointer;
+}
+
+.audio-volume-value {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--accent-cyan);
+  min-width: 30px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 .difficulty-chip {
   font-size: 0.78rem;
   color: var(--text-muted);
