@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cyber Defense</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <div id="game-container">
+    <header id="game-hud" aria-label="Game Status">
+      <div class="hud-brand">CYBER DEFENSE</div>
+      <div class="hud-stats">
+        <span class="hud-item">Integrity: <strong id="hud-integrity">100%</strong></span>
+        <span class="hud-item">Firewall Units: <strong id="hud-resources">0</strong></span>
+        <span class="hud-item">Sector: <strong id="hud-level">1</strong></span>
+        <span class="hud-item">Status: <strong id="hud-status">Standby</strong></span>
+      </div>
+    </header>
+
+    <main class="canvas-wrapper">
+      <canvas id="game-canvas" width="1280" height="720">
+        Your browser does not support the HTML5 Canvas element.
+      </canvas>
+      <div id="ui-overlay" aria-live="polite"></div>
+    </main>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
