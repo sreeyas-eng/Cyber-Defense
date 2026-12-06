@@ -525,6 +525,131 @@ body {
   .level-select-grid {
     grid-template-columns: 1fr;
   }
+
+  .victory-stats-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Final Campaign Victory Dashboard */
+.overlay-card[data-state="VICTORY"] {
+  width: min(100%, 640px);
+  border-color: rgba(34, 197, 94, 0.7);
+  box-shadow:
+    0 20px 52px rgba(0, 0, 0, 0.78),
+    0 0 32px rgba(34, 197, 94, 0.2),
+    0 0 18px rgba(0, 229, 255, 0.14);
+}
+
+.victory-kicker {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: #4ade80;
+  background-color: rgba(20, 83, 45, 0.42);
+  border: 1px solid rgba(34, 197, 94, 0.45);
+  border-radius: 999px;
+  padding: 3px 10px;
+  margin-bottom: 8px;
+}
+
+.victory-rating-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: 8px;
+  background: linear-gradient(90deg, rgba(8, 28, 60, 0.9) 0%, rgba(5, 13, 30, 0.92) 100%);
+  border: 1px solid rgba(0, 229, 255, 0.4);
+}
+
+.victory-rank-badge {
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 1.45rem;
+  font-weight: 800;
+  color: var(--accent-cyan);
+  background-color: rgba(4, 10, 26, 0.9);
+  border: 2px solid var(--accent-cyan);
+  box-shadow: 0 0 14px rgba(0, 229, 255, 0.28);
+}
+
+.victory-rating-banner[data-tone="gold"] .victory-rank-badge {
+  color: #fde047;
+  border-color: #facc15;
+  box-shadow: 0 0 16px rgba(250, 204, 21, 0.35);
+}
+
+.victory-rating-banner[data-tone="green"] .victory-rank-badge {
+  color: #4ade80;
+  border-color: #22c55e;
+}
+
+.victory-rating-banner[data-tone="amber"] .victory-rank-badge {
+  color: #fbbf24;
+  border-color: #f59e0b;
+}
+
+.victory-rating-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.victory-rating-text strong {
+  font-family: var(--font-mono);
+  font-size: 0.86rem;
+  letter-spacing: 0.06em;
+  color: var(--text-primary);
+}
+
+.victory-rating-text span {
+  font-size: 0.74rem;
+  line-height: 1.35;
+  color: var(--text-muted);
+}
+
+.victory-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+  text-align: left;
+}
+
+.victory-stat-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 10px;
+  background-color: rgba(4, 10, 24, 0.82);
+  border: 1px solid rgba(56, 189, 248, 0.2);
+  border-radius: 6px;
+}
+
+.victory-stat-tile span {
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--text-muted);
+}
+
+.victory-stat-tile strong {
+  font-family: var(--font-mono);
+  font-size: 0.88rem;
+  color: var(--accent-cyan);
+  font-variant-numeric: tabular-nums;
 }
 
 .overlay-card h2 {

@@ -345,3 +345,60 @@ export class ScoreManager {
     return total;
   }
 }
+
+/**
+ * Compute final campaign performance rating based on total score, node survival rate,
+ * and remaining core integrity.
+ * @param {object} params
+ * @param {number} [params.totalScore=0]
+ * @param {number} [params.nodeSurvivalRate=1] - Ratio in [0, 1].
+ * @param {number} [params.integrityRate=1] - Ratio in [0, 1].
+ * @param {number} [params.levelsCompleted=3]
+ * @returns {{ rank: 'S' | 'A' | 'B' | 'C', title: string, description: string, tone: string }}
+ */
+export function calculatePerformanceRating({
+  totalScore = 0,
+  nodeSurvivalRate = 1,
+  integrityRate = 1,
+  levelsCompleted = 3,
+} = {}) {
+  const safeScore = Math.max(0, totalScore);
+  const safeSurvival = Math.max(0, Math.min(1, nodeSurvivalRate));
+  const safeIntegrity = Math.max(0, Math.min(1, integrityRate));
+  const composite =
+    safeSurvival * 45 + safeIntegrity * 35 + Math.min(20, (safeScore / 1800) * 20);
+
+  if (levelsCompleted >= 3 && composite >= 88 && safeSurvival >= 0.9 && safeIntegrity >= 0.8) {
+    return {
+      rank: 'S',
+      title: 'ELITE CYBER SENTINEL',
+      description: 'Near-zero network losses with decisive threat containment across all sectors.',
+      tone: 'gold',
+    };
+  }
+
+  if (composite >= 72 && safeSurvival >= 0.75) {
+    return {
+      rank: 'A',
+      title: 'PRINCIPAL GUARDIAN',
+      description: 'Strong firewall allocation and rapid threat neutralization under heavy pressure.',
+      tone: 'cyan',
+    };
+  }
+
+  if (composite >= 52) {
+    return {
+      rank: 'B',
+      title: 'SYSTEM DEFENDER',
+      description: 'Critical infrastructure stabilized despite heavy cyberwarfare attrition.',
+      tone: 'green',
+    };
+  }
+
+  return {
+    rank: 'C',
+    title: 'PERIMETER SURVIVOR',
+    description: 'Root systems held intact; tighten firewall redistribution to boost efficiency.',
+    tone: 'amber',
+  };
+}

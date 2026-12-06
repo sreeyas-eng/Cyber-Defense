@@ -35,10 +35,10 @@ const STATE_OVERLAY_COPY = Object.freeze({
   },
   [GAME_STATES.VICTORY]: {
     heading: 'VICTORY — NETWORK SECURED',
-    message: 'All three sectors defended successfully with critical nodes intact.',
+    message: 'All three sectors defended successfully with critical infrastructure intact.',
     actions: [
-      { label: 'Restart', action: 'ui:reset', primary: true },
-      { label: 'Main Menu', action: 'ui:menu', primary: false },
+      { label: 'Play Again', action: 'ui:playAgain', primary: true },
+      { label: 'Return to Main Menu', action: 'ui:menu', primary: false },
     ],
   },
 });
@@ -209,6 +209,7 @@ export class UI {
     introMeta = null,
     progressionSummaries = [],
     unlockedMaxLevel = 1,
+    campaignStats = null,
     awaitingWaveLaunch = false,
     gameOverReason = null,
     status,
@@ -322,6 +323,8 @@ export class UI {
       introMeta,
       progressionSummaries,
       unlockedMaxLevel,
+      campaignStats,
+      timerSeconds,
     });
   }
 
@@ -421,7 +424,115 @@ export class UI {
       const unlockedCount = summaries.filter((item) => item.unlocked).length;
       const completedCount = summaries.filter((item) => item.completed).length;
 
+      // Dedicated Final Victory Completion Screen after Level 3
+    if (state === GAME_STATES.VICTORY) {
+      const stats = scoreSummary.campaignStats || {};
+      const rating = stats.rating || {
+        rank: 'B',
+        title: 'SYSTEM DEFENDER',
+        description: 'All campaign threat waves contained.',
+        tone: 'cyan',
+      };
+
       const card = document.createElement('div');
+      card.className = 'overlay-card';
+      card.dataset.state = GAME_STATES.VICTORY;
+
+      const kicker = document.createElement('span');
+      kicker.className = 'victory-kicker';
+      kicker.textContent = 'OPERATION COMPLETE // ALL SECTORS SECURED';
+
+      const heading = document.createElement('h2');
+      heading.textContent = template.heading;
+
+      const message = document.createElement('p');
+      message.textContent = template.message;
+
+      const ratingBanner = document.createElement('div');
+      ratingBanner.className = 'victory-rating-banner';
+      ratingBanner.dataset.tone = rating.tone || 'cyan';
+
+      const rankBadge = document.createElement('div');
+      rankBadge.className = 'victory-rank-badge';
+      rankBadge.textContent = rating.rank;
+
+      const ratingText = document.createElement('div');
+      ratingText.className = 'victory-rating-text';
+      const ratingTitle = document.createElement('strong');
+      ratingTitle.textContent = `RATING ${rating.rank} · ${rating.title}`;
+      const ratingDesc = document.createElement('span');
+      ratingDesc.textContent = rating.description;
+      ratingText.append(ratingTitle, ratingDesc);
+      ratingBanner.append(rankBadge, ratingText);
+
+      const grid = document.createElement('div');
+      grid.className = 'victory-stats-grid';
+
+      const addStatTile = (label, value) => {
+        const tile = document.createElement('div');
+        tile.className = 'victory-stat-tile';
+        const lbl = document.createElement('span');
+        lbl.textContent = label;
+        const val = document.createElement('strong');
+        val.textContent = String(value);
+        tile.append(lbl, val);
+        grid.appendChild(tile);
+      };
+
+      addStatTile(
+        'Total Campaign Score',
+        `${scoreSummary.score ?? 0} pts (Best: ${stats.bestCampaignScore ?? scoreSummary.score ?? 0})`
+      );
+      addStatTile('Total Completion Time', formatTime(scoreSummary.timerSeconds ?? 0));
+      addStatTile(
+        'Levels Completed',
+        `${stats.persistentCompletedCount ?? 3} / ${stats.totalLevels ?? 3}`
+      );
+      addStatTile(
+        'Network Node Survival',
+        `${stats.nodesSurvived ?? 0} / ${stats.nodesTotal ?? 0} (${stats.nodeSurvivalPercent ?? 100}%)`
+      );
+      addStatTile(
+        'Critical Nodes Intact',
+        `${stats.criticalSurvived ?? 0} / ${stats.criticalTotal ?? 0}`
+      );
+      addStatTile(
+        'Threats Neutralized / Integrity',
+        `${stats.threatsNeutralized ?? 0} blocked · ${stats.averageIntegrity ?? 100}%`
+      );
+
+      card.append(kicker, heading, message, ratingBanner, grid);
+
+      if (Array.isArray(scoreSummary.scoreBreakdown) && scoreSummary.scoreBreakdown.length > 0) {
+        const sectorsBox = document.createElement('div');
+        sectorsBox.className = 'overlay-score-summary';
+        const sectorsRow = document.createElement('div');
+        sectorsRow.className = 'score-sectors';
+        for (const item of scoreSummary.scoreBreakdown) {
+          const chip = document.createElement('span');
+          chip.textContent = `Level ${item.levelId}: ${item.score} pts`;
+          sectorsRow.appendChild(chip);
+        }
+        sectorsBox.appendChild(sectorsRow);
+        card.appendChild(sectorsBox);
+      }
+
+      const actions = document.createElement('div');
+      actions.className = 'overlay-actions';
+      for (const item of template.actions) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = item.primary ? 'btn' : 'btn btn-secondary';
+        btn.dataset.action = item.action;
+        btn.textContent = item.label;
+        actions.appendChild(btn);
+      }
+      card.appendChild(actions);
+      this.overlayEl.replaceChildren(card);
+      return;
+    }
+
+    const card = document.createElement('div');
       card.className = 'overlay-card';
       card.dataset.state = GAME_STATES.MENU;
 
@@ -442,6 +553,12 @@ export class UI {
       const scorePill = document.createElement('span');
       scorePill.textContent = `Campaign Score: ${scoreSummary.score ?? 0}`;
       summaryBar.append(unlockedPill, completedPill, scorePill);
+
+      if (scoreSummary.campaignStats && scoreSummary.campaignStats.campaignCompletions > 0) {
+        const achPill = document.createElement('span');
+        achPill.textContent = `Clears: ${scoreSummary.campaignStats.campaignCompletions} · Best Rank: ${scoreSummary.campaignStats.bestRank}`;
+        summaryBar.appendChild(achPill);
+      }
 
       const grid = document.createElement('div');
       grid.className = 'level-select-grid';
@@ -606,6 +723,114 @@ export class UI {
       if (this.overlayEl.childElementCount > 0) {
         this.overlayEl.replaceChildren();
       }
+      return;
+    }
+
+    // Dedicated Final Victory Completion Screen after Level 3
+    if (state === GAME_STATES.VICTORY) {
+      const stats = scoreSummary.campaignStats || {};
+      const rating = stats.rating || {
+        rank: 'B',
+        title: 'SYSTEM DEFENDER',
+        description: 'All campaign threat waves contained.',
+        tone: 'cyan',
+      };
+
+      const card = document.createElement('div');
+      card.className = 'overlay-card';
+      card.dataset.state = GAME_STATES.VICTORY;
+
+      const kicker = document.createElement('span');
+      kicker.className = 'victory-kicker';
+      kicker.textContent = 'OPERATION COMPLETE // ALL SECTORS SECURED';
+
+      const heading = document.createElement('h2');
+      heading.textContent = template.heading;
+
+      const message = document.createElement('p');
+      message.textContent = template.message;
+
+      const ratingBanner = document.createElement('div');
+      ratingBanner.className = 'victory-rating-banner';
+      ratingBanner.dataset.tone = rating.tone || 'cyan';
+
+      const rankBadge = document.createElement('div');
+      rankBadge.className = 'victory-rank-badge';
+      rankBadge.textContent = rating.rank;
+
+      const ratingText = document.createElement('div');
+      ratingText.className = 'victory-rating-text';
+      const ratingTitle = document.createElement('strong');
+      ratingTitle.textContent = `RATING ${rating.rank} · ${rating.title}`;
+      const ratingDesc = document.createElement('span');
+      ratingDesc.textContent = rating.description;
+      ratingText.append(ratingTitle, ratingDesc);
+      ratingBanner.append(rankBadge, ratingText);
+
+      const grid = document.createElement('div');
+      grid.className = 'victory-stats-grid';
+
+      const addStatTile = (label, value) => {
+        const tile = document.createElement('div');
+        tile.className = 'victory-stat-tile';
+        const lbl = document.createElement('span');
+        lbl.textContent = label;
+        const val = document.createElement('strong');
+        val.textContent = String(value);
+        tile.append(lbl, val);
+        grid.appendChild(tile);
+      };
+
+      addStatTile(
+        'Total Campaign Score',
+        `${scoreSummary.score ?? 0} pts (Best: ${stats.bestCampaignScore ?? scoreSummary.score ?? 0})`
+      );
+      addStatTile('Total Completion Time', formatTime(scoreSummary.timerSeconds ?? 0));
+      addStatTile(
+        'Levels Completed',
+        `${stats.persistentCompletedCount ?? 3} / ${stats.totalLevels ?? 3}`
+      );
+      addStatTile(
+        'Network Node Survival',
+        `${stats.nodesSurvived ?? 0} / ${stats.nodesTotal ?? 0} (${stats.nodeSurvivalPercent ?? 100}%)`
+      );
+      addStatTile(
+        'Critical Nodes Intact',
+        `${stats.criticalSurvived ?? 0} / ${stats.criticalTotal ?? 0}`
+      );
+      addStatTile(
+        'Threats Neutralized / Integrity',
+        `${stats.threatsNeutralized ?? 0} blocked · ${stats.averageIntegrity ?? 100}%`
+      );
+
+      card.append(kicker, heading, message, ratingBanner, grid);
+
+      if (Array.isArray(scoreSummary.scoreBreakdown) && scoreSummary.scoreBreakdown.length > 0) {
+        const sectorsBox = document.createElement('div');
+        sectorsBox.className = 'overlay-score-summary';
+        const sectorsRow = document.createElement('div');
+        sectorsRow.className = 'score-sectors';
+        for (const item of scoreSummary.scoreBreakdown) {
+          const chip = document.createElement('span');
+          chip.textContent = `Level ${item.levelId}: ${item.score} pts`;
+          sectorsRow.appendChild(chip);
+        }
+        sectorsBox.appendChild(sectorsRow);
+        card.appendChild(sectorsBox);
+      }
+
+      const actions = document.createElement('div');
+      actions.className = 'overlay-actions';
+      for (const item of template.actions) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = item.primary ? 'btn' : 'btn btn-secondary';
+        btn.dataset.action = item.action;
+        btn.textContent = item.label;
+        actions.appendChild(btn);
+      }
+      card.appendChild(actions);
+      this.overlayEl.replaceChildren(card);
       return;
     }
 

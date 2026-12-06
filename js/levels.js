@@ -449,6 +449,12 @@ export class LevelManager {
     this.completedLevels = new Set();
     /** @type {Map<number, number>} */
     this.bestScores = new Map();
+    this.campaignCompletions = 0;
+    this.bestCampaignScore = 0;
+    /** @type {number | null} */
+    this.bestCompletionSeconds = null;
+    /** @type {string | null} */
+    this.bestRank = null;
 
     this.loadProgression();
   }
@@ -460,6 +466,10 @@ export class LevelManager {
     this.unlockedMaxLevel = 1;
     this.completedLevels.clear();
     this.bestScores.clear();
+    this.campaignCompletions = 0;
+    this.bestCampaignScore = 0;
+    this.bestCompletionSeconds = null;
+    this.bestRank = null;
 
     if (!this.storage) return;
 
@@ -513,11 +523,28 @@ export class LevelManager {
           }
         }
       }
+
+      if (Number.isInteger(parsed.campaignCompletions) && parsed.campaignCompletions >= 0) {
+        this.campaignCompletions = parsed.campaignCompletions;
+      }
+      if (Number.isFinite(parsed.bestCampaignScore) && parsed.bestCampaignScore >= 0) {
+        this.bestCampaignScore = Math.round(parsed.bestCampaignScore);
+      }
+      if (Number.isFinite(parsed.bestCompletionSeconds) && parsed.bestCompletionSeconds > 0) {
+        this.bestCompletionSeconds = Math.round(parsed.bestCompletionSeconds);
+      }
+      if (typeof parsed.bestRank === 'string' && ['S', 'A', 'B', 'C'].includes(parsed.bestRank)) {
+        this.bestRank = parsed.bestRank;
+      }
     } catch {
       // Ignore malformed storage data and fall back cleanly to Level 1 unlocked only.
       this.unlockedMaxLevel = 1;
       this.completedLevels.clear();
       this.bestScores.clear();
+      this.campaignCompletions = 0;
+      this.bestCampaignScore = 0;
+      this.bestCompletionSeconds = null;
+      this.bestRank = null;
     }
   }
 
@@ -532,6 +559,10 @@ export class LevelManager {
         unlockedMaxLevel: this.unlockedMaxLevel,
         completedLevels: [...this.completedLevels].sort((a, b) => a - b),
         bestScores: Object.fromEntries(this.bestScores.entries()),
+        campaignCompletions: this.campaignCompletions,
+        bestCampaignScore: this.bestCampaignScore,
+        bestCompletionSeconds: this.bestCompletionSeconds,
+        bestRank: this.bestRank,
       };
       this.storage.setItem(this.storageKey, JSON.stringify(payload));
     } catch {
@@ -586,6 +617,56 @@ export class LevelManager {
    */
   getBestScore(levelNumber) {
     return this.bestScores.get(levelNumber) ?? 0;
+  }
+
+  /**
+   * Sum of best recorded individual scores across all configured levels.
+   * @returns {number}
+   */
+  getTotalBestScore() {
+    let total = 0;
+    for (const val of this.bestScores.values()) {
+      total += val;
+    }
+    return total;
+  }
+
+  /**
+   * Record full 3-level campaign victory achievements without overwriting lower records.
+   * @param {object} params
+   * @param {number} [params.totalScore=0]
+   * @param {number} [params.completionSeconds=0]
+   * @param {string} [params.rank='C']
+   */
+  recordCampaignVictory({ totalScore = 0, completionSeconds = 0, rank = 'C' } = {}) {
+    this.campaignCompletions += 1;
+
+    const cleanScore = Math.max(0, Math.round(Number.isFinite(totalScore) ? totalScore : 0));
+    if (cleanScore > this.bestCampaignScore) {
+      this.bestCampaignScore = cleanScore;
+    }
+
+    const cleanSeconds = Math.max(1, Math.round(Number.isFinite(completionSeconds) ? completionSeconds : 0));
+    if (this.bestCompletionSeconds === null || cleanSeconds < this.bestCompletionSeconds) {
+      this.bestCompletionSeconds = cleanSeconds;
+    }
+
+    const rankOrder = { S: 4, A: 3, B: 2, C: 1 };
+    if (!this.bestRank || (rankOrder[rank] ?? 0) > (rankOrder[this.bestRank] ?? 0)) {
+      this.bestRank = rank;
+    }
+
+    this.saveProgression();
+
+    if (this.eventBus) {
+      this.eventBus.emit('progression:updated', {
+        unlockedMaxLevel: this.unlockedMaxLevel,
+        completedLevels: [...this.completedLevels],
+        campaignCompletions: this.campaignCompletions,
+        bestCampaignScore: this.bestCampaignScore,
+        bestRank: this.bestRank,
+      });
+    }
   }
 
   /**
@@ -657,6 +738,10 @@ export class LevelManager {
     this.unlockedMaxLevel = 1;
     this.completedLevels.clear();
     this.bestScores.clear();
+    this.campaignCompletions = 0;
+    this.bestCampaignScore = 0;
+    this.bestCompletionSeconds = null;
+    this.bestRank = null;
     this.currentIndex = 0;
 
     if (this.storage) {

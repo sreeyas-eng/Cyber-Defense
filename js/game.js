@@ -8,7 +8,7 @@ import { FIREWALL_CONFIG, FirewallManager } from './firewall.js';
 import { EnemyManager } from './enemies.js';
 import { BlockerManager } from './blockers.js';
 import { LevelManager } from './levels.js';
-import { SCORE_RULES, ScoreManager } from './scoring.js';
+import { SCORE_RULES, ScoreManager, calculatePerformanceRating } from './scoring.js';
 import { GameTimer } from './timer.js';
 import { UI } from './ui.js';
 
@@ -80,6 +80,8 @@ export class Game {
     this.difficulty = this.config.defaultDifficulty;
     this.gameOverReason = null;
     this.awaitingLevelIntro = false;
+    /** @type {Map<number, { nodesSurvived: number, nodesTotal: number, criticalSurvived: number, criticalTotal: number, integrity: number }>} */
+    this.runLevelStats = new Map();
 
     this.running = false;
     this.rafId = null;
@@ -135,6 +137,7 @@ export class Game {
       this.eventBus.on('level:loaded', () => this.syncUI()),
       this.eventBus.on('progression:updated', () => this.syncUI()),
       this.eventBus.on('ui:start', () => this.startGame()),
+      this.eventBus.on('ui:playAgain', () => this.playAgain()),
       this.eventBus.on('ui:selectLevel', (payload) => this.selectAndStartLevel(payload?.levelIndex)),
       this.eventBus.on('ui:resetProgression', () => this.resetCampaignProgression()),
       this.eventBus.on('ui:startLevel', () => this.beginLevelPlay()),
@@ -229,8 +232,14 @@ export class Game {
 
     if (!preserveScore && level.id <= 1) {
       this.scoreManager.resetAll();
+      this.runLevelStats.clear();
     } else if (!toMenu) {
       this.scoreManager.resetFromLevel(level.id);
+      for (const id of [...this.runLevelStats.keys()]) {
+        if (id >= level.id) {
+          this.runLevelStats.delete(id);
+        }
+      }
     }
 
     this.player = new Player({
@@ -357,6 +366,21 @@ export class Game {
   }
 
   /**
+   * Restart the entire three-level campaign from Level 1 with clean active run state
+   * while preserving all saved unlocks, best scores, and achievements in localStorage.
+   * @returns {boolean}
+   */
+  playAgain() {
+    this.reset({
+      toMenu: false,
+      levelIndex: 0,
+      showIntro: true,
+      preserveScore: false,
+    });
+    return true;
+  }
+
+  /**
    * Clear saved progression in localStorage and reset to Level 1 unlocked only.
    */
   resetCampaignProgression() {
@@ -437,6 +461,19 @@ export class Game {
     this.player.setScore(this.scoreManager.getTotalScore());
     this.levelManager.markLevelCompleted(level.id, this.scoreManager.getLevelScore(level.id));
 
+    // Record level survival telemetry for final Victory analytics
+    const defenseNodes = this.network.nodes.filter((node) => node.type !== 'entry');
+    const nodesSurvived = defenseNodes.filter((node) => !node.isDestroyed()).length;
+    const criticalNodes = this.network.getCriticalNodes();
+    const criticalSurvived = criticalNodes.filter((node) => !node.isDestroyed()).length;
+    this.runLevelStats.set(level.id, {
+      nodesSurvived,
+      nodesTotal: defenseNodes.length,
+      criticalSurvived,
+      criticalTotal: criticalNodes.length,
+      integrity: this.player.integrity,
+    });
+
     if (completionBonus > 0) {
       this.showFeedback(
         `Sector ${level.id} secured! +${completionBonus} pts (Clear + Node Health + Unused Units)`,
@@ -450,9 +487,71 @@ export class Game {
         completedLevel: this.levelManager.getCurrentLevelNumber(),
       });
     }
+
+    const victoryStats = this.getCampaignVictoryStats();
+    this.levelManager.recordCampaignVictory({
+      totalScore: this.scoreManager.getTotalScore(),
+      completionSeconds: this.timer.getElapsedTime(),
+      rank: victoryStats.rating.rank,
+    });
+
     return this.setState(GAME_STATES.VICTORY, {
       completedLevel: this.levelManager.getCurrentLevelNumber(),
     });
+  }
+
+  /**
+   * Aggregate active-run survival metrics and performance rating across completed levels.
+   * @returns {object}
+   */
+  getCampaignVictoryStats() {
+    let nodesSurvived = 0;
+    let nodesTotal = 0;
+    let criticalSurvived = 0;
+    let criticalTotal = 0;
+    let integritySum = 0;
+
+    for (const entry of this.runLevelStats.values()) {
+      nodesSurvived += entry.nodesSurvived;
+      nodesTotal += entry.nodesTotal;
+      criticalSurvived += entry.criticalSurvived;
+      criticalTotal += entry.criticalTotal;
+      integritySum += entry.integrity;
+    }
+
+    const levelsCompletedInRun = this.runLevelStats.size;
+    const nodeSurvivalRate = nodesTotal > 0 ? nodesSurvived / nodesTotal : 1;
+    const averageIntegrity =
+      levelsCompletedInRun > 0 ? Math.round(integritySum / levelsCompletedInRun) : this.player.integrity;
+    const threatsNeutralized = this.scoreManager
+      .getAllLevelBreakdowns()
+      .reduce((sum, item) => sum + item.preventedCount, 0);
+
+    const totalScore = this.scoreManager.getTotalScore();
+    const rating = calculatePerformanceRating({
+      totalScore,
+      nodeSurvivalRate,
+      integrityRate: averageIntegrity / 100,
+      levelsCompleted: Math.max(levelsCompletedInRun, this.levelManager.completedLevels.size),
+    });
+
+    return {
+      nodesSurvived,
+      nodesTotal,
+      nodeSurvivalPercent: Math.round(nodeSurvivalRate * 100),
+      criticalSurvived,
+      criticalTotal,
+      averageIntegrity,
+      threatsNeutralized,
+      levelsCompletedInRun,
+      persistentCompletedCount: this.levelManager.completedLevels.size,
+      totalLevels: this.levelManager.getLevelCount(),
+      rating,
+      campaignCompletions: this.levelManager.campaignCompletions,
+      bestCampaignScore: Math.max(totalScore, this.levelManager.bestCampaignScore),
+      bestRank: this.levelManager.bestRank || rating.rank,
+      bestCompletionSeconds: this.levelManager.bestCompletionSeconds,
+    };
   }
 
   /**
@@ -1106,6 +1205,7 @@ export class Game {
       introMeta,
       progressionSummaries: this.levelManager.getProgressionSummaries(),
       unlockedMaxLevel: this.levelManager.getUnlockedMaxLevel(),
+      campaignStats: this.getCampaignVictoryStats(),
       awaitingWaveLaunch: this.enemyManager.isAwaitingLaunch(),
       gameOverReason: this.gameOverReason,
       status: this.getState(),
