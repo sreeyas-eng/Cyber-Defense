@@ -6,6 +6,7 @@ export const FIREWALL_CONFIG = Object.freeze({
   upgradeCost: 30,
   refundRate: 1.0,
   maxLevel: 3,
+  maxInvestedUnits: 85,
   baseRange: 64,
   rangePerLevel: 14,
   baseDps: 20,
@@ -106,6 +107,23 @@ export class Firewall {
   }
 
   /**
+   * Downgrade firewall by one level and return the reclaimed unit count.
+   * @returns {number} Units reclaimed (0 if already at level 1).
+   */
+  downgrade() {
+    if (this.level <= 1) {
+      return 0;
+    }
+    this.level -= 1;
+    this.investedUnits = Math.max(
+      FIREWALL_CONFIG.deployCost,
+      this.investedUnits - FIREWALL_CONFIG.upgradeCost
+    );
+    this.syncStats();
+    return Math.max(0, Math.round(FIREWALL_CONFIG.upgradeCost * FIREWALL_CONFIG.refundRate));
+  }
+
+  /**
    * Compute firewall resource units reclaimed when this firewall is removed.
    * @returns {number}
    */
@@ -181,6 +199,36 @@ export class FirewallManager {
     const firewall = this.firewallByNodeId.get(nodeId);
     if (!firewall) return false;
     return firewall.upgrade();
+  }
+
+  /**
+   * Decrease firewall allocation by 1 level, or remove completely if at level 1.
+   * @param {string} nodeId
+   * @returns {{ action: 'downgraded' | 'removed', refund: number, releasedUnits: number, firewall: Firewall } | null}
+   */
+  downgradeOrRemove(nodeId) {
+    const firewall = this.firewallByNodeId.get(nodeId);
+    if (!firewall) return null;
+
+    if (firewall.level > 1) {
+      const refund = firewall.downgrade();
+      return {
+        action: 'downgraded',
+        refund,
+        releasedUnits: FIREWALL_CONFIG.upgradeCost,
+        firewall,
+      };
+    }
+
+    const removed = this.removeForNode(nodeId);
+    if (!removed) return null;
+
+    return {
+      action: 'removed',
+      refund: removed.getRefundAmount(),
+      releasedUnits: removed.investedUnits,
+      firewall: removed,
+    };
   }
 
   /**

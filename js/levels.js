@@ -90,12 +90,14 @@ export const LEVELS = Object.freeze([
     coreIntegrity: 100,
     difficultyMultiplier: 1.0,
     threatConfig: {
-      speedMultiplier: 1.0,
+      speedMultiplier: 0.9,
       healthMultiplier: 1.0,
       attackMultiplier: 1.0,
       maxActiveThreats: 10,
-      initialDelay: 0.8,
+      initialDelay: 0.6,
       waveDelay: 2.5,
+      // Level 1 lets beginners allocate and redistribute firewalls with zero time pressure
+      requireLaunchConfirmation: true,
     },
     topology: createLevelTopology({
       nodes: [
@@ -131,8 +133,9 @@ export const LEVELS = Object.freeze([
       healthMultiplier: 1.15,
       attackMultiplier: 1.15,
       maxActiveThreats: 14,
-      initialDelay: 0.7,
+      initialDelay: 1.4,
       waveDelay: 2.2,
+      requireLaunchConfirmation: false,
     },
     topology: createLevelTopology({
       nodes: [
@@ -173,8 +176,9 @@ export const LEVELS = Object.freeze([
       healthMultiplier: 1.3,
       attackMultiplier: 1.25,
       maxActiveThreats: 18,
-      initialDelay: 0.6,
+      initialDelay: 1.2,
       waveDelay: 2.0,
+      requireLaunchConfirmation: false,
     },
     topology: createLevelTopology({
       nodes: [

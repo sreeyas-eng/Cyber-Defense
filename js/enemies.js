@@ -261,6 +261,7 @@ export class EnemyManager {
     this.spawnTimer = 0;
     this.waveDelayTimer = 0;
     this.spawnCounter = 0;
+    this.awaitingLaunch = false;
 
     this.levelConfig = {
       speedMultiplier: 1,
@@ -285,6 +286,7 @@ export class EnemyManager {
     this.spawnTimer = 0;
     this.waveDelayTimer = 0;
     this.spawnCounter = 0;
+    this.awaitingLaunch = false;
   }
 
   /**
@@ -301,8 +303,31 @@ export class EnemyManager {
       attackMultiplier: threatConfig.attackMultiplier ?? 1,
       maxActiveThreats: Math.max(1, threatConfig.maxActiveThreats ?? DEFAULT_MAX_ACTIVE_THREATS),
       waveDelay: Math.max(0.5, threatConfig.waveDelay ?? 2.0),
+      requireLaunchConfirmation: Boolean(threatConfig.requireLaunchConfirmation),
     };
+    this.awaitingLaunch = this.levelConfig.requireLaunchConfirmation && this.waves.length > 0;
     this.spawnTimer = threatConfig.initialDelay ?? 0.6;
+  }
+
+  /**
+   * Check whether the current level is in a calm preparation phase awaiting wave launch.
+   * @returns {boolean}
+   */
+  isAwaitingLaunch() {
+    return this.awaitingLaunch;
+  }
+
+  /**
+   * Start spawning configured threat waves after preparation.
+   * @returns {boolean}
+   */
+  launchWaves() {
+    if (!this.awaitingLaunch) {
+      return false;
+    }
+    this.awaitingLaunch = false;
+    this.spawnTimer = 0.2;
+    return true;
   }
 
   /**
@@ -438,7 +463,7 @@ export class EnemyManager {
    * @param {import('./network.js').Network | null} network
    */
   updateWaveSpawning(dt, network) {
-    if (!network || this.waveIndex >= this.waves.length) {
+    if (!network || this.awaitingLaunch || this.waveIndex >= this.waves.length) {
       return;
     }
 

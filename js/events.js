@@ -258,11 +258,15 @@ export class InputEventManager {
         this.eventBus.emit('input:deselectNode');
         break;
       case 'KeyF':
-        this.eventBus.emit('input:deployFirewall');
+      case 'Equal':
+      case 'NumpadAdd':
+        this.eventBus.emit('input:increaseAllocation');
         break;
       case 'KeyX':
       case 'Delete':
-        this.eventBus.emit('input:removeFirewall');
+      case 'Minus':
+      case 'NumpadSubtract':
+        this.eventBus.emit('input:decreaseAllocation');
         break;
       default:
         if (/^Digit[1-9]$/.test(event.code)) {

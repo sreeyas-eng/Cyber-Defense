@@ -116,8 +116,9 @@ export class Game {
       this.eventBus.on('ui:start', () => this.startGame()),
       this.eventBus.on('ui:resume', () => this.resumeGame()),
       this.eventBus.on('ui:pauseToggle', () => this.togglePause()),
-      this.eventBus.on('ui:deployFirewall', () => this.allocateFirewallToSelectedNode()),
-      this.eventBus.on('ui:removeFirewall', () => this.removeFirewallFromSelectedNode()),
+      this.eventBus.on('ui:increaseAllocation', () => this.allocateFirewallToSelectedNode()),
+      this.eventBus.on('ui:decreaseAllocation', () => this.decreaseFirewallAllocation()),
+      this.eventBus.on('ui:launchWave', () => this.launchCurrentWave()),
       this.eventBus.on('ui:nextLevel', () => this.advanceLevel()),
       this.eventBus.on('ui:reset', () => this.reset({ toMenu: false })),
       this.eventBus.on('ui:menu', () => this.reset({ toMenu: true })),
@@ -137,8 +138,8 @@ export class Game {
       this.eventBus.on('input:selectPrevNode', () => this.selectAdjacentNode(-1)),
       this.eventBus.on('input:selectNodeIndex', ({ index }) => this.selectNodeByIndex(index)),
       this.eventBus.on('input:deselectNode', () => this.deselectCurrentNode()),
-      this.eventBus.on('input:deployFirewall', () => this.allocateFirewallToSelectedNode()),
-      this.eventBus.on('input:removeFirewall', () => this.removeFirewallFromSelectedNode()),
+      this.eventBus.on('input:increaseAllocation', () => this.allocateFirewallToSelectedNode()),
+      this.eventBus.on('input:decreaseAllocation', () => this.decreaseFirewallAllocation()),
       this.eventBus.on('threat:neutralized', ({ threat }) => this.handleThreatNeutralized(threat)),
       this.eventBus.on('threat:reachedNode', ({ threat, node }) =>
         this.handleThreatAttackNode(threat, node)
@@ -339,11 +340,30 @@ export class Game {
     const state = this.getState();
     if (state === GAME_STATES.MENU) {
       this.startGame();
+    } else if (state === GAME_STATES.PLAYING && this.enemyManager.isAwaitingLaunch()) {
+      this.launchCurrentWave();
     } else if (state === GAME_STATES.LEVEL_COMPLETE) {
       this.advanceLevel();
     } else if (state === GAME_STATES.GAME_OVER || state === GAME_STATES.VICTORY) {
       this.reset({ toMenu: false, levelIndex: 0 });
     }
+  }
+
+  /**
+   * Launch incoming threat waves after calm preparation on levels requiring confirmation.
+   * @returns {boolean}
+   */
+  launchCurrentWave() {
+    if (!this.stateManager.is(GAME_STATES.PLAYING)) {
+      return false;
+    }
+    if (!this.enemyManager.launchWaves()) {
+      return false;
+    }
+    this.showFeedback('Threat waves launched — firewalls engaged', 'cyan', 1.6);
+    this.eventBus.emit('wave:launched', { level: this.levelManager.getCurrentLevelNumber() });
+    this.syncUI();
+    return true;
   }
 
   /**
@@ -537,7 +557,59 @@ export class Game {
   }
 
   /**
-   * Remove an allocated firewall from the selected node and refund its units.
+   * Decrease firewall allocation by one level (or remove at Lv.1) and refund units
+   * so players can redistribute resources across active nodes.
+   * @returns {boolean}
+   */
+  decreaseFirewallAllocation() {
+    if (!this.canInteractWithBoard()) return false;
+
+    const selectedNode = this.network.getSelectedNode();
+    if (!selectedNode) {
+      this.showFeedback('Select a protected node to reclaim firewall units', 'danger', 1.6);
+      return false;
+    }
+
+    const result = this.firewallManager.downgradeOrRemove(selectedNode.id);
+    if (!result) {
+      this.showFeedback(`No firewall allocated on "${selectedNode.label}"`, 'danger', 1.5, selectedNode);
+      return false;
+    }
+
+    const restored = this.player.refundResources(result.refund, result.releasedUnits);
+
+    if (result.action === 'downgraded') {
+      selectedNode.setFirewallDefense(result.firewall.strength);
+      this.showFeedback(
+        `Decreased ${selectedNode.label} to Lv.${result.firewall.level} (DEF ${selectedNode.getDefenseValue()}, +${restored} units)`,
+        'cyan',
+        1.6
+      );
+      this.eventBus.emit('firewall:downgraded', {
+        firewall: result.firewall,
+        node: selectedNode,
+        refundedUnits: restored,
+      });
+    } else {
+      selectedNode.detachFirewall();
+      this.showFeedback(
+        `Removed firewall from ${selectedNode.label} (DEF ${selectedNode.getDefenseValue()}, +${restored} units)`,
+        'cyan',
+        1.6
+      );
+      this.eventBus.emit('firewall:removed', {
+        firewall: result.firewall,
+        node: selectedNode,
+        refundedUnits: restored,
+      });
+    }
+
+    this.syncUI();
+    return true;
+  }
+
+  /**
+   * Remove all allocated firewall units from the selected node and refund them.
    * @returns {boolean}
    */
   removeFirewallFromSelectedNode() {
@@ -747,6 +819,7 @@ export class Game {
       networkStatus: this.getNetworkStatus(),
       selectedNode,
       selectedFirewall,
+      awaitingWaveLaunch: this.enemyManager.isAwaitingLaunch(),
       status: this.getState(),
     });
   }
@@ -901,13 +974,17 @@ export class Game {
     const pulse = 0.5 + 0.5 * Math.sin(this.elapsedTime * 2.5);
     const level = this.levelManager.getCurrentLevel();
     const state = this.getState();
+    const phaseTag =
+      state === GAME_STATES.PLAYING && this.enemyManager.isAwaitingLaunch()
+        ? ' // PREP PHASE'
+        : '';
 
     ctx.save();
     ctx.fillStyle = COLORS.muted;
     ctx.font = '600 13px ui-monospace, "Cascadia Code", Consolas, monospace';
     ctx.textAlign = 'left';
     ctx.fillText(
-      `${this.config.title.toUpperCase()} // SECTOR ${level.id}: ${level.name.toUpperCase()} // ${state}`,
+      `${this.config.title.toUpperCase()} // SECTOR ${level.id}: ${level.name.toUpperCase()} // ${state}${phaseTag}`,
       44,
       38
     );

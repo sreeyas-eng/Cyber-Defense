@@ -42,6 +42,8 @@ const STATE_OVERLAY_COPY = Object.freeze({
   },
 });
 
+const DEFAULT_ALLOC_FEEDBACK = 'Select a node to allocate or redistribute firewall units.';
+
 /**
  * Format elapsed seconds into MM:SS display string.
  * @param {number} totalSeconds
@@ -55,7 +57,7 @@ export function formatTime(totalSeconds) {
 }
 
 /**
- * Connects game state to DOM HUD, bottom control panel, and overlay elements via EventBus.
+ * Connects game state to DOM HUD, allocation interface, control buttons, and overlays.
  */
 export class UI {
   /**
@@ -77,16 +79,25 @@ export class UI {
     this.difficultyEl = document.getElementById('hud-difficulty');
     this.networkStatusEl = document.getElementById('hud-network-status');
     this.statusEl = document.getElementById('hud-status');
-    this.selectedNodeEl = document.getElementById('hud-selected-node');
-    this.deployBtnEl = document.getElementById('btn-deploy-firewall');
-    this.removeBtnEl = document.getElementById('btn-remove-firewall');
+
+    // Allocation interface elements
+    this.allocNodeNameEl = document.getElementById('alloc-node-name');
+    this.allocNodeDetailsEl = document.getElementById('alloc-node-details');
+    this.allocCurrentMaxEl = document.getElementById('alloc-current-max');
+    this.allocRemainingEl = document.getElementById('alloc-remaining');
+    this.allocFeedbackEl = document.getElementById('alloc-feedback');
+    this.increaseBtnEl = document.getElementById('btn-alloc-increase');
+    this.decreaseBtnEl = document.getElementById('btn-alloc-decrease');
+
+    // Control bar & overlay elements
+    this.launchWaveBtnEl = document.getElementById('btn-launch-wave');
     this.pauseBtnEl = document.getElementById('btn-pause');
     this.restartBtnEl = document.getElementById('btn-restart');
     this.overlayEl = document.getElementById('ui-overlay');
 
     this._abortController = null;
     this._feedbackTimerId = null;
-    this._lastSelectedLabel = 'No Node Selected';
+    this._defaultFeedbackMessage = DEFAULT_ALLOC_FEEDBACK;
     this.bindEvents();
   }
 
@@ -124,7 +135,7 @@ export class UI {
   }
 
   /**
-   * Sync HUD readouts, control panel buttons, and state overlay with game state.
+   * Sync HUD readouts, allocation panel, control buttons, and state overlay with game state.
    * @param {object} state
    */
   update({
@@ -142,6 +153,7 @@ export class UI {
     networkStatus,
     selectedNode = null,
     selectedFirewall = null,
+    awaitingWaveLaunch = false,
     status,
   }) {
     if (this.titleEl && title) {
@@ -181,45 +193,24 @@ export class UI {
     if (this.statusEl) {
       this.statusEl.textContent = status;
     }
-    if (this.selectedNodeEl) {
-      const defenseValue = selectedNode
-        ? typeof selectedNode.getDefenseValue === 'function'
-          ? selectedNode.getDefenseValue()
-          : selectedNode.defense || 0
-        : 0;
-      const fwTag = selectedFirewall
-        ? ` · FW Lv.${selectedFirewall.level} (DEF ${defenseValue}, ${selectedFirewall.dps} DPS)`
-        : defenseValue > 0
-          ? ` · DEF ${defenseValue}`
-          : '';
-      this._lastSelectedLabel = selectedNode
-        ? `Node: ${selectedNode.label} (${selectedNode.health}/${selectedNode.maxHealth}${fwTag})`
-        : 'No Node Selected';
-      if (this._feedbackTimerId === null) {
-        this.selectedNodeEl.textContent = this._lastSelectedLabel;
-        this.selectedNodeEl.dataset.tone = selectedNode ? 'cyan' : 'muted';
-      }
-    }
 
-    if (this.deployBtnEl) {
-      const isPlaying = status === GAME_STATES.PLAYING;
-      this.deployBtnEl.disabled = !isPlaying;
+    this.updateAllocationPanel({
+      resources,
+      maxResources,
+      selectedNode,
+      selectedFirewall,
+      awaitingWaveLaunch,
+      status,
+    });
 
-      if (selectedFirewall) {
-        this.deployBtnEl.textContent = selectedFirewall.canUpgrade()
-          ? `Upgrade FW Lv.${selectedFirewall.level + 1} (${FIREWALL_CONFIG.upgradeCost})`
-          : 'Firewall Maxed';
-      } else {
-        this.deployBtnEl.textContent = `Deploy Firewall (${FIREWALL_CONFIG.deployCost})`;
-      }
-    }
-
-    if (this.removeBtnEl) {
-      const isPlaying = status === GAME_STATES.PLAYING;
-      this.removeBtnEl.disabled = !isPlaying;
-      this.removeBtnEl.textContent = selectedFirewall
-        ? `Remove FW (+${selectedFirewall.getRefundAmount()})`
-        : 'Remove FW';
+    if (this.launchWaveBtnEl) {
+      const canLaunch = status === GAME_STATES.PLAYING && awaitingWaveLaunch;
+      this.launchWaveBtnEl.disabled = !canLaunch;
+      this.launchWaveBtnEl.textContent = awaitingWaveLaunch
+        ? 'Launch Wave'
+        : status === GAME_STATES.PLAYING
+          ? 'Waves Active'
+          : 'Launch Wave';
     }
 
     if (this.pauseBtnEl) {
@@ -234,6 +225,83 @@ export class UI {
     }
 
     this.renderOverlay(status);
+  }
+
+  /**
+   * Update the beginner-friendly firewall allocation & redistribution panel.
+   * @param {object} params
+   */
+  updateAllocationPanel({
+    resources,
+    maxResources,
+    selectedNode,
+    selectedFirewall,
+    awaitingWaveLaunch,
+    status,
+  }) {
+    const isPlaying = status === GAME_STATES.PLAYING;
+
+    if (this.allocNodeNameEl && this.allocNodeDetailsEl) {
+      if (selectedNode) {
+        const typeLabel = selectedNode.type.charAt(0).toUpperCase() + selectedNode.type.slice(1);
+        const nodeState = selectedNode.getState().replace('_', ' ').toUpperCase();
+        const defenseValue =
+          typeof selectedNode.getDefenseValue === 'function'
+            ? selectedNode.getDefenseValue()
+            : selectedNode.defense || 0;
+        const dpsText = selectedFirewall ? ` · DPS ${selectedFirewall.dps}` : '';
+
+        this.allocNodeNameEl.textContent = `${selectedNode.label} (${typeLabel} Node)`;
+        this.allocNodeDetailsEl.textContent = `HP: ${selectedNode.health}/${selectedNode.maxHealth} · DEF: ${defenseValue}${dpsText} · State: ${nodeState}`;
+      } else {
+        this.allocNodeNameEl.textContent = 'No Node Selected';
+        this.allocNodeDetailsEl.textContent =
+          'Click any active node on the map to inspect health, defense, and allocate units.';
+      }
+    }
+
+    const fwLevel = selectedFirewall ? selectedFirewall.level : 0;
+    const fwUnits = selectedFirewall ? selectedFirewall.investedUnits : 0;
+
+    if (this.allocCurrentMaxEl) {
+      this.allocCurrentMaxEl.textContent = `Allocation: Lv. ${fwLevel} / ${FIREWALL_CONFIG.maxLevel} (${fwUnits} / ${FIREWALL_CONFIG.maxInvestedUnits} units)`;
+    }
+
+    if (this.allocRemainingEl) {
+      this.allocRemainingEl.textContent = `Remaining: ${resources} / ${maxResources}`;
+      this.allocRemainingEl.dataset.low = resources < FIREWALL_CONFIG.deployCost ? 'true' : 'false';
+    }
+
+    if (this.increaseBtnEl) {
+      this.increaseBtnEl.disabled = !isPlaying;
+      if (selectedFirewall) {
+        this.increaseBtnEl.textContent = selectedFirewall.canUpgrade()
+          ? `+ Upgrade (${FIREWALL_CONFIG.upgradeCost})`
+          : 'Max Level (3/3)';
+      } else {
+        this.increaseBtnEl.textContent = `+ Allocate (${FIREWALL_CONFIG.deployCost})`;
+      }
+    }
+
+    if (this.decreaseBtnEl) {
+      this.decreaseBtnEl.disabled = !isPlaying;
+      if (!selectedFirewall) {
+        this.decreaseBtnEl.textContent = '- Decrease';
+      } else if (selectedFirewall.level > 1) {
+        this.decreaseBtnEl.textContent = `- Decrease (+${FIREWALL_CONFIG.upgradeCost})`;
+      } else {
+        this.decreaseBtnEl.textContent = `- Remove (+${selectedFirewall.investedUnits})`;
+      }
+    }
+
+    this._defaultFeedbackMessage = awaitingWaveLaunch
+      ? 'Prep Phase: Allocate and redistribute firewalls calmly, then click Launch Wave.'
+      : DEFAULT_ALLOC_FEEDBACK;
+
+    if (this.allocFeedbackEl && this._feedbackTimerId === null) {
+      this.allocFeedbackEl.textContent = this._defaultFeedbackMessage;
+      this.allocFeedbackEl.dataset.tone = 'muted';
+    }
   }
 
   /**
@@ -276,41 +344,41 @@ export class UI {
   }
 
   /**
-   * Temporarily display invalid-action or status feedback in the bottom node chip.
+   * Temporarily display allocation confirmation or invalid-action feedback in the panel.
    * @param {string} message
    * @param {'danger' | 'cyan'} [tone='danger']
    * @param {number} [durationMs=1800]
    */
   showActionFeedback(message, tone = 'danger', durationMs = 1800) {
-    if (!this.selectedNodeEl) return;
+    if (!this.allocFeedbackEl) return;
 
     if (this._feedbackTimerId !== null) {
       clearTimeout(this._feedbackTimerId);
     }
 
-    this.selectedNodeEl.textContent = message;
-    this.selectedNodeEl.dataset.tone = tone;
+    this.allocFeedbackEl.textContent = message;
+    this.allocFeedbackEl.dataset.tone = tone;
 
     this._feedbackTimerId = setTimeout(() => {
       this._feedbackTimerId = null;
-      if (this.selectedNodeEl) {
-        this.selectedNodeEl.textContent = this._lastSelectedLabel;
-        this.selectedNodeEl.dataset.tone = this._lastSelectedLabel === 'No Node Selected' ? 'muted' : 'cyan';
+      if (this.allocFeedbackEl) {
+        this.allocFeedbackEl.textContent = this._defaultFeedbackMessage;
+        this.allocFeedbackEl.dataset.tone = 'muted';
       }
     }, durationMs);
   }
 
   /**
-   * Clear any active feedback banner timer and restore normal selected-node label.
+   * Clear any active feedback banner timer and restore default prompt.
    */
   clearFeedback() {
     if (this._feedbackTimerId !== null) {
       clearTimeout(this._feedbackTimerId);
       this._feedbackTimerId = null;
     }
-    if (this.selectedNodeEl) {
-      this.selectedNodeEl.textContent = this._lastSelectedLabel;
-      this.selectedNodeEl.dataset.tone = this._lastSelectedLabel === 'No Node Selected' ? 'muted' : 'cyan';
+    if (this.allocFeedbackEl) {
+      this.allocFeedbackEl.textContent = this._defaultFeedbackMessage;
+      this.allocFeedbackEl.dataset.tone = 'muted';
     }
   }
 

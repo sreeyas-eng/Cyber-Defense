@@ -71,35 +71,81 @@
       <div id="ui-overlay" aria-live="polite"></div>
     </main>
 
-    <!-- Bottom Control Panel & Tactical Instructions -->
-    <footer id="control-panel" aria-label="Game Controls and Instructions">
-      <section class="instructions-panel" aria-label="Instructions">
-        <span class="panel-label">OPERATIONS BRIEF</span>
-        <p class="instructions-text">
-          Select active network nodes to inspect status and allocate firewall defenses.
-          Protect relays and the Core Vault from red cyberattack vectors.
-          <span class="shortcut-hints">Shortcuts: <kbd>Click</kbd> / <kbd>←</kbd><kbd>→</kbd> / <kbd>1-9</kbd> Select · <kbd>F</kbd> Deploy/Upgrade · <kbd>X</kbd>/<kbd>Del</kbd> Remove FW · <kbd>Backspace</kbd> Deselect · <kbd>P</kbd>/<kbd>Esc</kbd> Pause · <kbd>R</kbd> Restart</span>
-        </p>
+    <!-- Bottom Allocation & Control Panel -->
+    <footer id="control-panel" aria-label="Firewall Allocation and Game Controls">
+      <section class="allocation-panel" id="allocation-panel" aria-label="Firewall Allocation">
+        <div class="allocation-header">
+          <div class="allocation-node-info">
+            <span class="panel-label">FIREWALL ALLOCATION</span>
+            <strong class="alloc-node-name" id="alloc-node-name">No Node Selected</strong>
+            <span class="alloc-node-details" id="alloc-node-details">
+              Click any node on the map to inspect health, defense, and allocate units.
+            </span>
+          </div>
+
+          <div class="allocation-meters">
+            <span class="alloc-chip" id="alloc-current-max">Allocation: 0 / 3 (0 / 85 units)</span>
+            <span class="alloc-chip alloc-chip-remaining" id="alloc-remaining">Remaining: 100 / 125</span>
+          </div>
+        </div>
+
+        <div class="allocation-actions-row">
+          <div class="allocation-stepper" role="group" aria-label="Adjust Firewall Allocation">
+            <button
+              type="button"
+              class="btn btn-secondary btn-stepper"
+              id="btn-alloc-decrease"
+              data-action="ui:decreaseAllocation"
+              disabled
+            >
+              - Decrease
+            </button>
+            <button
+              type="button"
+              class="btn btn-deploy btn-stepper"
+              id="btn-alloc-increase"
+              data-action="ui:increaseAllocation"
+              disabled
+            >
+              + Allocate (25)
+            </button>
+          </div>
+          <p class="allocation-feedback" id="alloc-feedback" data-tone="muted" aria-live="polite">
+            Select a node to allocate or redistribute firewall units.
+          </p>
+        </div>
       </section>
 
-      <div class="control-meta">
-        <span class="selected-node-chip" id="hud-selected-node">No Node Selected</span>
-        <span class="difficulty-chip">Difficulty: <strong id="hud-difficulty">Normal</strong></span>
-      </div>
+      <div class="control-sidebar">
+        <section class="instructions-panel" aria-label="Instructions">
+          <span class="panel-label">OPERATIONS BRIEF</span>
+          <p class="instructions-text">
+            Use <strong>+</strong> / <strong>-</strong> to allocate or move units between active nodes.
+            <span class="shortcut-hints">
+              <kbd>Click</kbd>/<kbd>←</kbd><kbd>→</kbd> Select ·
+              <kbd>+</kbd>/<kbd>F</kbd> Increase ·
+              <kbd>-</kbd>/<kbd>X</kbd> Decrease ·
+              <kbd>Space</kbd> Launch ·
+              <kbd>P</kbd> Pause ·
+              <kbd>R</kbd> Restart
+            </span>
+          </p>
+        </section>
 
-      <div class="control-actions">
-        <button type="button" class="btn btn-deploy" id="btn-deploy-firewall" data-action="ui:deployFirewall" disabled>
-          Deploy Firewall (25)
-        </button>
-        <button type="button" class="btn btn-secondary btn-remove" id="btn-remove-firewall" data-action="ui:removeFirewall" disabled>
-          Remove FW
-        </button>
-        <button type="button" class="btn btn-control" id="btn-pause" data-action="ui:pauseToggle" disabled>
-          Pause
-        </button>
-        <button type="button" class="btn btn-secondary btn-control" id="btn-restart" data-action="ui:reset" disabled>
-          Restart
-        </button>
+        <div class="control-actions-meta">
+          <span class="difficulty-chip">Difficulty: <strong id="hud-difficulty">Normal</strong></span>
+          <div class="control-actions">
+            <button type="button" class="btn btn-launch" id="btn-launch-wave" data-action="ui:launchWave" disabled>
+              Launch Wave
+            </button>
+            <button type="button" class="btn btn-control" id="btn-pause" data-action="ui:pauseToggle" disabled>
+              Pause
+            </button>
+            <button type="button" class="btn btn-secondary btn-control" id="btn-restart" data-action="ui:reset" disabled>
+              Restart
+            </button>
+          </div>
+        </div>
       </div>
     </footer>
   </div>
