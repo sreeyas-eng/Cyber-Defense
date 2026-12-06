@@ -752,6 +752,10 @@ export class Game {
     }
 
     this.gameOverReason = null;
+    this.levelTransition = null;
+    this.feedback = null;
+    this.lastTimestamp = null;
+    this.ui.clearFeedback();
     this.difficulty = next.difficultyLabel || this.config.defaultDifficulty;
     this.awaitingLevelIntro = Boolean(next.intro);
     this.player.configureForLevel({
