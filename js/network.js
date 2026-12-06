@@ -77,6 +77,7 @@ export class NetworkNode {
     this.underAttack = Boolean(underAttack);
     this.hovered = false;
     this.selected = false;
+    this.invalidFlashTimer = 0;
 
     /** @type {string | null} */
     this.firewallId = null;
@@ -280,6 +281,14 @@ export class NetworkNode {
   }
 
   /**
+   * Trigger a brief red visual flash when a user attempts an invalid action on this node.
+   * @param {number} [duration=0.45]
+   */
+  triggerInvalidFlash(duration = 0.45) {
+    this.invalidFlashTimer = Math.max(this.invalidFlashTimer, duration);
+  }
+
+  /**
    * Reset node runtime state while preserving topology metadata.
    */
   reset() {
@@ -289,6 +298,7 @@ export class NetworkNode {
     this.underAttack = false;
     this.hovered = false;
     this.selected = false;
+    this.invalidFlashTimer = 0;
     this.firewallId = null;
   }
 }
@@ -416,37 +426,100 @@ export class Network {
   /**
    * Select a node by ID if it exists and is not destroyed.
    * @param {string} id
+   * @param {object} [options]
+   * @param {boolean} [options.toggle=false]
    * @returns {boolean}
    */
-  selectNodeById(id) {
+  selectNodeById(id, { toggle = false } = {}) {
     const target = this.getNodeById(id);
     if (!target || !target.canSelect()) {
       return false;
     }
 
+    const shouldSelect = toggle ? !target.selected : true;
     for (const node of this.nodes) {
-      node.selected = node.id === target.id;
+      node.selected = shouldSelect && node.id === target.id;
     }
-    return true;
+    return shouldSelect;
+  }
+
+  /**
+   * Cycle single-node selection across selectable nodes via keyboard navigation.
+   * @param {number} [step=1] - +1 for next, -1 for previous.
+   * @returns {NetworkNode | null}
+   */
+  selectAdjacentNode(step = 1) {
+    const selectable = this.nodes.filter((node) => node.canSelect());
+    if (selectable.length === 0) {
+      this.clearSelection();
+      return null;
+    }
+
+    const current = this.getSelectedNode();
+    const currentIndex = current ? selectable.findIndex((node) => node.id === current.id) : -1;
+    let nextIndex;
+
+    if (currentIndex === -1) {
+      nextIndex = step >= 0 ? 0 : selectable.length - 1;
+    } else {
+      nextIndex = (currentIndex + step + selectable.length) % selectable.length;
+    }
+
+    const nextNode = selectable[nextIndex];
+    for (const node of this.nodes) {
+      node.selected = node.id === nextNode.id;
+    }
+    return nextNode;
+  }
+
+  /**
+   * Select or toggle a node by 0-based topology index for keyboard number shortcuts.
+   * @param {number} index
+   * @param {object} [options]
+   * @param {boolean} [options.toggle=true]
+   * @returns {{ status: 'selected' | 'cleared' | 'invalid', node: NetworkNode | null, reason?: string }}
+   */
+  selectNodeByIndex(index, { toggle = true } = {}) {
+    const target = this.nodes[index] || null;
+    if (!target) {
+      return { status: 'invalid', node: null, reason: 'out_of_range' };
+    }
+    if (!target.canSelect()) {
+      return { status: 'invalid', node: target, reason: 'destroyed' };
+    }
+
+    const shouldSelect = toggle ? !target.selected : true;
+    for (const node of this.nodes) {
+      node.selected = shouldSelect && node.id === target.id;
+    }
+
+    return {
+      status: shouldSelect ? 'selected' : 'cleared',
+      node: shouldSelect ? target : null,
+    };
   }
 
   /**
    * Handle mouse click selection at logical Canvas coordinates (x, y).
-   * Clicking a destroyed node never selects it; clicking empty space clears selection.
+   * Clicking an unselected valid node selects it; clicking the selected node deselects it;
+   * clicking empty space clears selection; clicking a destroyed node never selects it.
    * @param {number} x
    * @param {number} y
-   * @returns {NetworkNode | null} The selected node, or null if none/destroyed.
+   * @param {object} [options]
+   * @param {boolean} [options.toggle=true]
+   * @returns {NetworkNode | null} The newly selected node, or null if deselected/none/destroyed.
    */
-  selectNodeAt(x, y) {
+  selectNodeAt(x, y, { toggle = true } = {}) {
     const clicked = this.getNodeAt(x, y);
     if (clicked && !clicked.canSelect()) {
       return null;
     }
 
+    const shouldSelect = Boolean(clicked && (!toggle || !clicked.selected));
     for (const node of this.nodes) {
-      node.selected = Boolean(clicked && node.id === clicked.id);
+      node.selected = shouldSelect && node.id === clicked.id;
     }
-    return clicked;
+    return shouldSelect ? clicked : null;
   }
 
   /**
@@ -460,11 +533,14 @@ export class Network {
 
   /**
    * Update network state per frame.
-   * @param {number} _dt
+   * @param {number} dt
    */
-  update(_dt) {
-    // Ensure destroyed nodes never remain selected or hovered.
+  update(dt) {
+    // Ensure destroyed nodes never remain selected or hovered, and tick invalid flash timers.
     for (const node of this.nodes) {
+      if (node.invalidFlashTimer > 0) {
+        node.invalidFlashTimer = Math.max(0, node.invalidFlashTimer - dt);
+      }
       if (node.isDestroyed()) {
         node.selected = false;
         node.hovered = false;

@@ -85,12 +85,20 @@ export class InputEventManager {
    * @param {HTMLCanvasElement} options.canvas
    * @param {EventBus} options.eventBus
    * @param {EventTarget} [options.keyboardTarget=window]
+   * @param {number} [options.clickDebounceMs=45]
    */
-  constructor({ canvas, eventBus, keyboardTarget = typeof window !== 'undefined' ? window : null }) {
+  constructor({
+    canvas,
+    eventBus,
+    keyboardTarget = typeof window !== 'undefined' ? window : null,
+    clickDebounceMs = 45,
+  }) {
     this.canvas = canvas;
     this.eventBus = eventBus;
     this.keyboardTarget = keyboardTarget;
+    this.clickDebounceMs = clickDebounceMs;
     this.abortController = null;
+    this._lastClickTimestamp = -Infinity;
   }
 
   /**
@@ -129,27 +137,50 @@ export class InputEventManager {
   }
 
   /**
-   * Convert a pointer event's viewport coordinates into logical Canvas coordinates.
+   * Convert viewport pointer coordinates into logical Canvas coordinates (0..width, 0..height),
+   * accounting for CSS scaling and element borders.
    * @param {PointerEvent} event
    * @returns {{ x: number, y: number } | null}
    */
   toCanvasCoordinates(event) {
-    const rect = this.canvas.getBoundingClientRect();
-    if (rect.width === 0 || rect.height === 0) return null;
+    if (!this.canvas) return null;
 
-    const scaleX = this.canvas.width / rect.width;
-    const scaleY = this.canvas.height / rect.height;
-    return {
-      x: (event.clientX - rect.left) * scaleX,
-      y: (event.clientY - rect.top) * scaleY,
-    };
+    const rect = this.canvas.getBoundingClientRect();
+    const clientWidth = this.canvas.clientWidth || rect.width;
+    const clientHeight = this.canvas.clientHeight || rect.height;
+    if (clientWidth <= 0 || clientHeight <= 0) return null;
+
+    const offsetLeft = rect.left + (this.canvas.clientLeft || 0);
+    const offsetTop = rect.top + (this.canvas.clientTop || 0);
+    const scaleX = this.canvas.width / clientWidth;
+    const scaleY = this.canvas.height / clientHeight;
+
+    const x = (event.clientX - offsetLeft) * scaleX;
+    const y = (event.clientY - offsetTop) * scaleY;
+
+    if (x < 0 || y < 0 || x > this.canvas.width || y > this.canvas.height) {
+      return null;
+    }
+
+    return { x, y };
   }
 
   /**
-   * Translate pointer down coordinates to Canvas logical space and emit.
+   * Translate primary pointer down events to Canvas logical space and emit.
+   * Guards against non-primary pointers, secondary mouse buttons, and rapid bounce.
    * @param {PointerEvent} event
    */
   handleCanvasPointerDown(event) {
+    if (event.isPrimary === false || event.button !== 0) {
+      return;
+    }
+
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (now - this._lastClickTimestamp < this.clickDebounceMs) {
+      return;
+    }
+    this._lastClickTimestamp = now;
+
     const coords = this.toCanvasCoordinates(event);
     if (!coords) return;
 
@@ -157,14 +188,32 @@ export class InputEventManager {
   }
 
   /**
-   * Translate pointer move coordinates to Canvas logical space and emit.
+   * Translate primary pointer move coordinates to Canvas logical space and emit.
    * @param {PointerEvent} event
    */
   handleCanvasPointerMove(event) {
+    if (event.isPrimary === false) {
+      return;
+    }
+
     const coords = this.toCanvasCoordinates(event);
-    if (!coords) return;
+    if (!coords) {
+      this.eventBus.emit('input:canvasLeave');
+      return;
+    }
 
     this.eventBus.emit('input:canvasMove', coords);
+  }
+
+  /**
+   * Check whether keyboard focus is inside a text-entry control.
+   * @param {EventTarget | null} target
+   * @returns {boolean}
+   */
+  isEditableTarget(target) {
+    if (!(target instanceof Element)) return false;
+    const tag = target.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
   }
 
   /**
@@ -172,14 +221,49 @@ export class InputEventManager {
    * @param {KeyboardEvent} event
    */
   handleKeyDown(event) {
-    if (event.repeat) return;
+    if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) {
+      return;
+    }
+    if (this.isEditableTarget(event.target)) {
+      return;
+    }
 
-    if (event.code === 'Escape' || event.code === 'KeyP') {
-      this.eventBus.emit('input:pauseToggle');
-    } else if (event.code === 'KeyR') {
-      this.eventBus.emit('input:reset');
-    } else if (event.code === 'Enter' || event.code === 'Space') {
-      this.eventBus.emit('input:confirm');
+    switch (event.code) {
+      case 'Escape':
+      case 'KeyP':
+        this.eventBus.emit('input:pauseToggle');
+        break;
+      case 'KeyR':
+        this.eventBus.emit('input:reset');
+        break;
+      case 'Enter':
+      case 'Space':
+        if (!(event.target instanceof HTMLButtonElement)) {
+          event.preventDefault();
+          this.eventBus.emit('input:confirm');
+        }
+        break;
+      case 'ArrowRight':
+      case 'ArrowDown':
+        event.preventDefault();
+        this.eventBus.emit('input:selectNextNode');
+        break;
+      case 'ArrowLeft':
+      case 'ArrowUp':
+        event.preventDefault();
+        this.eventBus.emit('input:selectPrevNode');
+        break;
+      case 'Backspace':
+      case 'KeyC':
+        this.eventBus.emit('input:deselectNode');
+        break;
+      default:
+        if (/^Digit[1-9]$/.test(event.code)) {
+          this.eventBus.emit('input:selectNodeIndex', {
+            index: Number(event.code.slice(5)) - 1,
+          });
+        }
+        break;
     }
   }
 
@@ -191,5 +275,6 @@ export class InputEventManager {
       this.abortController.abort();
       this.abortController = null;
     }
+    this._lastClickTimestamp = -Infinity;
   }
 }

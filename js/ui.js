@@ -81,6 +81,8 @@ export class UI {
     this.overlayEl = document.getElementById('ui-overlay');
 
     this._abortController = null;
+    this._feedbackTimerId = null;
+    this._lastSelectedLabel = 'No Node Selected';
     this.bindEvents();
   }
 
@@ -170,9 +172,13 @@ export class UI {
       this.statusEl.textContent = status;
     }
     if (this.selectedNodeEl) {
-      this.selectedNodeEl.textContent = selectedNode
+      this._lastSelectedLabel = selectedNode
         ? `Node: ${selectedNode.label} (${selectedNode.health}/${selectedNode.maxHealth})`
         : 'No Node Selected';
+      if (this._feedbackTimerId === null) {
+        this.selectedNodeEl.textContent = this._lastSelectedLabel;
+        this.selectedNodeEl.dataset.tone = selectedNode ? 'cyan' : 'muted';
+      }
     }
 
     if (this.pauseBtnEl) {
@@ -229,9 +235,38 @@ export class UI {
   }
 
   /**
-   * Clean up delegated DOM listeners.
+   * Temporarily display invalid-action or status feedback in the bottom node chip.
+   * @param {string} message
+   * @param {'danger' | 'cyan'} [tone='danger']
+   * @param {number} [durationMs=1800]
+   */
+  showActionFeedback(message, tone = 'danger', durationMs = 1800) {
+    if (!this.selectedNodeEl) return;
+
+    if (this._feedbackTimerId !== null) {
+      clearTimeout(this._feedbackTimerId);
+    }
+
+    this.selectedNodeEl.textContent = message;
+    this.selectedNodeEl.dataset.tone = tone;
+
+    this._feedbackTimerId = setTimeout(() => {
+      this._feedbackTimerId = null;
+      if (this.selectedNodeEl) {
+        this.selectedNodeEl.textContent = this._lastSelectedLabel;
+        this.selectedNodeEl.dataset.tone = this._lastSelectedLabel === 'No Node Selected' ? 'muted' : 'cyan';
+      }
+    }, durationMs);
+  }
+
+  /**
+   * Clean up delegated DOM listeners and pending feedback timers.
    */
   destroy() {
+    if (this._feedbackTimerId !== null) {
+      clearTimeout(this._feedbackTimerId);
+      this._feedbackTimerId = null;
+    }
     if (this._abortController) {
       this._abortController.abort();
       this._abortController = null;

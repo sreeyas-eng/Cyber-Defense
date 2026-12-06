@@ -17,6 +17,8 @@ export class Player {
     this.resources = startingResources;
     this.integrity = maxIntegrity;
     this.score = initialScore;
+    /** @type {string | null} */
+    this.selectedNodeId = null;
   }
 
   /**
@@ -26,6 +28,23 @@ export class Player {
     this.resources = this.startingResources;
     this.integrity = this.maxIntegrity;
     this.score = this.initialScore;
+    this.selectedNodeId = null;
+  }
+
+  /**
+   * Track the currently selected network node identifier.
+   * @param {string | null} nodeId
+   */
+  setSelectedNodeId(nodeId) {
+    this.selectedNodeId = nodeId || null;
+  }
+
+  /**
+   * Retrieve the currently selected node identifier.
+   * @returns {string | null}
+   */
+  getSelectedNodeId() {
+    return this.selectedNodeId;
   }
 
   /**

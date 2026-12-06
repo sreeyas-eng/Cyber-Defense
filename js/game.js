@@ -1,5 +1,5 @@
 import { COLORS } from './utils.js';
-import { createBackgroundLayer, drawBackgroundGrid } from './renderer.js';
+import { createBackgroundLayer, drawBackgroundGrid, drawFeedbackBanner } from './renderer.js';
 import { EventBus, InputEventManager } from './events.js';
 import { GAME_STATES, GameStateManager } from './state.js';
 import { Player } from './player.js';
@@ -78,6 +78,7 @@ export class Game {
     this.playTime = 0;
     this._lastTimerSecond = -1;
     this.frameCount = 0;
+    this.feedback = null;
 
     this._boundLoop = this.loop.bind(this);
     this._unsubscribers = [];
@@ -129,7 +130,11 @@ export class Game {
       this.eventBus.on('input:confirm', () => this.handleConfirmInput()),
       this.eventBus.on('input:canvasClick', ({ x, y }) => this.handleCanvasClick(x, y)),
       this.eventBus.on('input:canvasMove', ({ x, y }) => this.handleCanvasHover(x, y)),
-      this.eventBus.on('input:canvasLeave', () => this.clearCanvasHover())
+      this.eventBus.on('input:canvasLeave', () => this.clearCanvasHover()),
+      this.eventBus.on('input:selectNextNode', () => this.selectAdjacentNode(1)),
+      this.eventBus.on('input:selectPrevNode', () => this.selectAdjacentNode(-1)),
+      this.eventBus.on('input:selectNodeIndex', ({ index }) => this.selectNodeByIndex(index)),
+      this.eventBus.on('input:deselectNode', () => this.deselectCurrentNode())
     );
   }
 
@@ -183,6 +188,7 @@ export class Game {
     this.playTime = 0;
     this._lastTimerSecond = 0;
     this.frameCount = 0;
+    this.feedback = null;
     this.lastTimestamp = null;
 
     const targetState = toMenu ? GAME_STATES.MENU : GAME_STATES.PLAYING;
@@ -327,26 +333,119 @@ export class Game {
   }
 
   /**
-   * Handle pointer click in logical Canvas coordinates during active play.
-   * Rejects selection of destroyed nodes while highlighting selectable nodes.
-   * @param {number} x
-   * @param {number} y
+   * Display temporary visual feedback for invalid or notable player actions.
+   * @param {string} message
+   * @param {'danger' | 'cyan'} [tone='danger']
+   * @param {number} [duration=1.8]
+   * @param {import('./network.js').NetworkNode | null} [node=null]
    */
-  handleCanvasClick(x, y) {
-    if (!this.stateManager.is(GAME_STATES.PLAYING)) return;
-
-    const hitNode = this.network.getNodeAt(x, y);
-    if (hitNode && !hitNode.canSelect()) {
-      this.eventBus.emit('node:selectionRejected', { node: hitNode, reason: 'destroyed' });
-      return;
+  showFeedback(message, tone = 'danger', duration = 1.8, node = null) {
+    this.feedback = { message, tone, timer: duration, duration };
+    if (node) {
+      node.triggerInvalidFlash(0.5);
     }
+    this.ui.showActionFeedback(message, tone, Math.round(duration * 1000));
+    this.eventBus.emit('action:invalid', { message, tone, node });
+  }
 
-    const selectedNode = this.network.selectNodeAt(x, y);
+  /**
+   * Verify whether board interaction is allowed in the current state.
+   * Prevents interaction when paused, in menu, or after game over/victory.
+   * @returns {boolean}
+   */
+  canInteractWithBoard() {
+    if (this.stateManager.is(GAME_STATES.PLAYING)) {
+      return true;
+    }
+    if (this.stateManager.is(GAME_STATES.PAUSED)) {
+      this.showFeedback('Simulation paused — resume to interact', 'danger', 1.4);
+    }
+    return false;
+  }
+
+  /**
+   * Synchronize Player selection state and HUD after any node selection change.
+   * @param {import('./network.js').NetworkNode | null} selectedNode
+   */
+  commitNodeSelection(selectedNode) {
+    this.player.setSelectedNodeId(selectedNode ? selectedNode.id : null);
     if (selectedNode) {
       this.eventBus.emit('node:selected', { node: selectedNode });
     } else {
       this.eventBus.emit('node:cleared');
     }
+  }
+
+  /**
+   * Handle pointer click in logical Canvas coordinates during active play.
+   * Supports selecting, toggling/deselecting, and rejecting destroyed nodes with feedback.
+   * @param {number} x
+   * @param {number} y
+   */
+  handleCanvasClick(x, y) {
+    if (!this.canInteractWithBoard()) return;
+
+    const hitNode = this.network.getNodeAt(x, y);
+    if (hitNode && !hitNode.canSelect()) {
+      this.showFeedback(`Node "${hitNode.label}" is destroyed and cannot be selected`, 'danger', 1.8, hitNode);
+      this.eventBus.emit('node:selectionRejected', { node: hitNode, reason: 'destroyed' });
+      return;
+    }
+
+    const selectedNode = this.network.selectNodeAt(x, y, { toggle: true });
+    this.commitNodeSelection(selectedNode);
+  }
+
+  /**
+   * Cycle selection forward or backward across active nodes via keyboard.
+   * @param {number} step
+   */
+  selectAdjacentNode(step) {
+    if (!this.canInteractWithBoard()) return;
+
+    const selectedNode = this.network.selectAdjacentNode(step);
+    if (!selectedNode) {
+      this.showFeedback('No active network nodes available to select', 'danger', 1.5);
+      return;
+    }
+    this.commitNodeSelection(selectedNode);
+  }
+
+  /**
+   * Select or toggle a node by 0-based index via keyboard number keys (1-9).
+   * @param {number} index
+   */
+  selectNodeByIndex(index) {
+    if (!this.canInteractWithBoard()) return;
+
+    const result = this.network.selectNodeByIndex(index, { toggle: true });
+    if (result.status === 'invalid') {
+      if (result.reason === 'destroyed' && result.node) {
+        this.showFeedback(
+          `Node "${result.node.label}" is destroyed and cannot be selected`,
+          'danger',
+          1.8,
+          result.node
+        );
+        this.eventBus.emit('node:selectionRejected', { node: result.node, reason: 'destroyed' });
+      } else {
+        this.showFeedback(`No node exists at slot ${index + 1}`, 'danger', 1.4);
+      }
+      return;
+    }
+
+    this.commitNodeSelection(result.node);
+  }
+
+  /**
+   * Clear any active node selection via keyboard.
+   */
+  deselectCurrentNode() {
+    if (!this.canInteractWithBoard()) return;
+    if (!this.network.getSelectedNode()) return;
+
+    this.network.clearSelection();
+    this.commitNodeSelection(null);
   }
 
   /**
@@ -507,6 +606,13 @@ export class Game {
     this.elapsedTime += deltaTime;
     this.frameCount += 1;
 
+    if (this.feedback) {
+      this.feedback.timer = Math.max(0, this.feedback.timer - deltaTime);
+      if (this.feedback.timer === 0) {
+        this.feedback = null;
+      }
+    }
+
     if (!this.stateManager.is(GAME_STATES.PLAYING)) {
       return;
     }
@@ -545,6 +651,7 @@ export class Game {
     this.enemyManager.render(ctx, this.elapsedTime);
 
     this.renderStatusBanner(ctx);
+    drawFeedbackBanner(ctx, canvas.width, canvas.height, this.feedback);
   }
 
   /**

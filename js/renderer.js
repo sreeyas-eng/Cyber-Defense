@@ -552,6 +552,17 @@ export function drawNetworkNode(ctx, node, elapsedTime = 0) {
     ctx.restore();
   }
 
+  // Brief red alert flash on invalid action (e.g., clicking a destroyed node)
+  if (node.invalidFlashTimer > 0) {
+    const intensity = Math.min(1, node.invalidFlashTimer / 0.45);
+    ctx.save();
+    traceNodeShape(ctx, node.x, node.y, node.radius + 7 + (1 - intensity) * 4, shape);
+    ctx.strokeStyle = `rgba(255, 59, 92, ${(0.85 * intensity).toFixed(2)})`;
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+    ctx.restore();
+  }
+
   // Visual health bar above the node
   drawNodeHealthBar(ctx, node.x, node.y - node.radius - 13, node.health, node.maxHealth, {
     fillColor: palette.barColor,
@@ -568,6 +579,42 @@ export function drawNetworkNode(ctx, node, elapsedTime = 0) {
   ctx.fillStyle = isEntry && state === 'healthy' ? '#fda4af' : palette.labelColor;
   ctx.fillText(node.label, node.x, labelY);
 
+  ctx.restore();
+}
+
+/**
+ * Draw a temporary non-blocking visual feedback toast on the Canvas (e.g. for invalid actions).
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {number} width
+ * @param {number} height
+ * @param {{ message: string, tone?: string, timer: number, duration: number } | null} feedback
+ */
+export function drawFeedbackBanner(ctx, width, height, feedback) {
+  if (!feedback || feedback.timer <= 0 || !feedback.message) return;
+
+  const alpha = Math.min(1, feedback.timer / Math.min(0.4, feedback.duration));
+  const isDanger = feedback.tone !== 'cyan';
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.font = '600 13px ui-monospace, "Cascadia Code", Consolas, monospace';
+  const metrics = ctx.measureText(feedback.message);
+  const boxWidth = Math.min(width - 80, metrics.width + 36);
+  const boxHeight = 32;
+  const x = (width - boxWidth) / 2;
+  const y = height - 62;
+
+  ctx.fillStyle = isDanger ? 'rgba(34, 8, 18, 0.92)' : 'rgba(7, 20, 42, 0.92)';
+  ctx.fillRect(x, y, boxWidth, boxHeight);
+
+  ctx.strokeStyle = isDanger ? 'rgba(255, 59, 92, 0.85)' : 'rgba(0, 229, 255, 0.75)';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(x + 0.5, y + 0.5, boxWidth - 1, boxHeight - 1);
+
+  ctx.fillStyle = isDanger ? '#fecdd3' : '#cffafe';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(feedback.message, width / 2, y + boxHeight / 2 + 0.5);
   ctx.restore();
 }
 

@@ -314,6 +314,14 @@ kbd {
   border-radius: 5px;
   padding: 3px 9px;
   white-space: nowrap;
+  transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.selected-node-chip[data-tone="danger"] {
+  color: #fecdd3;
+  background-color: rgba(58, 12, 26, 0.9);
+  border-color: rgba(255, 59, 92, 0.75);
+  box-shadow: 0 0 12px rgba(255, 59, 92, 0.25);
 }
 
 .difficulty-chip strong {
