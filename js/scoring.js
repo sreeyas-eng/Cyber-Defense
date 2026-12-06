@@ -9,6 +9,7 @@ export const SCORE_RULES = Object.freeze({
   levelCompletionBase: 150,
   unusedResourceMultiplier: 2,
   destroyedRelayPenalty: 60,
+  destroyedCriticalPenalty: 90,
   destroyedCorePenalty: 100,
   unmitigatedHitPenalty: 8,
   coreBreachPenalty: 25,
@@ -213,7 +214,8 @@ export class ScoreManager {
       if (isDestroyed || node.maxHealth <= 0) continue;
 
       const healthRatio = Math.max(0, Math.min(1, node.health / node.maxHealth));
-      healthBonus += Math.round(healthRatio * SCORE_RULES.nodeHealthMaxBonus);
+      const weight = node.critical ? 1.5 : 1;
+      healthBonus += Math.round(healthRatio * SCORE_RULES.nodeHealthMaxBonus * weight);
     }
 
     const clearBonus = SCORE_RULES.levelCompletionBase * safeId;
@@ -248,7 +250,11 @@ export class ScoreManager {
     this.processedEvents.add(eventKey);
 
     const penalty =
-      node.type === 'core' ? SCORE_RULES.destroyedCorePenalty : SCORE_RULES.destroyedRelayPenalty;
+      node.type === 'core'
+        ? SCORE_RULES.destroyedCorePenalty
+        : node.critical
+          ? SCORE_RULES.destroyedCriticalPenalty
+          : SCORE_RULES.destroyedRelayPenalty;
 
     const record = this.ensureLevelRecord(levelId);
     record.penalties += penalty;

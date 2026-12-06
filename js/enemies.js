@@ -399,6 +399,7 @@ export class EnemyManager {
     this.spawnCounter = 0;
     this.awaitingLaunch = false;
     this.spawningStopped = false;
+    this._finalWaveEmitted = false;
 
     this.levelConfig = {
       speedMultiplier: 1,
@@ -427,6 +428,7 @@ export class EnemyManager {
     this.spawnCounter = 0;
     this.awaitingLaunch = false;
     this.spawningStopped = false;
+    this._finalWaveEmitted = false;
   }
 
   /**
@@ -725,6 +727,15 @@ export class EnemyManager {
   }
 
   /**
+   * Check whether the currently active wave is flagged as the final assault wave.
+   * @returns {boolean}
+   */
+  isFinalWaveActive() {
+    const activeWave = this.waves[this.waveIndex];
+    return Boolean(activeWave && activeWave.isFinalWave && !this.awaitingLaunch);
+  }
+
+  /**
    * Process configurable wave spawn intervals without exceeding active threat limits.
    * @param {number} dt
    * @param {import('./network.js').Network | null} network
@@ -745,6 +756,12 @@ export class EnemyManager {
     }
 
     const currentWave = this.waves[this.waveIndex];
+    if (currentWave.isFinalWave && !this._finalWaveEmitted) {
+      this._finalWaveEmitted = true;
+      if (this.eventBus) {
+        this.eventBus.emit('wave:final', { wave: currentWave });
+      }
+    }
     const targetCount = currentWave.count ?? 0;
 
     if (this.waveSpawned >= targetCount) {

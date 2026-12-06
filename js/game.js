@@ -169,6 +169,11 @@ export class Game {
           this.syncUI();
         }
       }),
+      this.eventBus.on('wave:final', () => {
+        if (this.stateManager.is(GAME_STATES.PLAYING)) {
+          this.showFeedback('FINAL ASSAULT WAVE INCOMING — DEFEND CRITICAL NODES!', 'danger', 2.8);
+        }
+      }),
       this.eventBus.on('threat:removed', () => {
         if (this.stateManager.is(GAME_STATES.PLAYING)) {
           this.syncUI();
@@ -929,6 +934,15 @@ export class Game {
     const levelId = this.levelManager.getCurrentLevelNumber();
     if (node.isDestroyed()) {
       this.scoreManager.applyNodeDestroyedPenalty(levelId, node);
+      if (node.critical && node.type !== 'core') {
+        this.player.takeDamage(30);
+        this.showFeedback(
+          `CRITICAL NODE LOST: ${node.label} breached — Core Integrity -30%!`,
+          'danger',
+          2.2,
+          node
+        );
+      }
       const lostFirewall = this.firewallManager.removeForNode(node.id);
       if (lostFirewall) {
         this.player.releaseLostAllocation(lostFirewall.investedUnits);
@@ -937,6 +951,14 @@ export class Game {
         this.commitNodeSelection(null);
       }
       this.eventBus.emit('node:destroyed', { node, threat });
+
+      if (this.player.integrity <= 0 || this.network.areAllCriticalNodesDestroyed()) {
+        this.triggerGameOver(
+          this.network.areAllCriticalNodesDestroyed()
+            ? 'critical_nodes_destroyed'
+            : 'integrity_lost'
+        );
+      }
     } else if (node.type !== 'core') {
       if (mitigated && blockedDamage > 0) {
         this.scoreManager.awardNodeDefense(levelId, threat, node, blockedDamage);
@@ -1290,6 +1312,23 @@ export class Game {
       return {
         tag: 'LEVEL 2 OBJECTIVE',
         text: `Contain simultaneous Fast & Heavy attacks (${obj.clearedThreats}/${obj.totalThreats} cleared · Wave ${obj.currentWave}/${obj.totalWaves}) · Redistribute (-/+)`,
+        tone: lowTime ? 'amber' : 'cyan',
+      };
+    }
+
+    const criticalNodes = this.network.getCriticalNodes();
+    const aliveCritical = criticalNodes.filter((node) => !node.isDestroyed()).length;
+    if (level.id === 3) {
+      if (this.enemyManager.isFinalWaveActive()) {
+        return {
+          tag: 'FINAL WAVE',
+          text: `Repel Final Assault (${obj.clearedThreats}/${obj.totalThreats} cleared) · Critical Nodes: ${aliveCritical}/${criticalNodes.length}`,
+          tone: 'amber',
+        };
+      }
+      return {
+        tag: 'FINAL OBJECTIVE',
+        text: `Protect Critical Nodes (${aliveCritical}/${criticalNodes.length}) · Wave ${obj.currentWave}/${obj.totalWaves} (${obj.clearedThreats}/${obj.totalThreats} threats)`,
         tone: lowTime ? 'amber' : 'cyan',
       };
     }
